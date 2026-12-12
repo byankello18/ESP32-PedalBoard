@@ -50,7 +50,7 @@
 
 // Firmware version, shown on the menu, the SYSTEM page, the WiFi page and in the Serial Monitor at start-up.
 //   1.0.0 = production      1.0.0RCn = release candidate      0.X.0 = major changes      0.0.X = minor changes (before 1.0.0)
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.0.1"
 
 // ---------------------------------------------------------------- Constants
 #define NUM_SW      24
@@ -82,6 +82,9 @@
 #define DEFAULT_BRIGHT   60       // 0..255 (brightness of a switch that is ON)
 #define CONFIG_VERSION   2        // change this to wipe the stored config on next boot
 #define BOOT_PEAK_MAX    140      // brightest the boot light show gets (0..255)
+#define POWER_SETTLE_MS  1000     // wait after power-up before LEDs and screen draw current
+#define BOOT_FADE_MS     700      // boot light show fades in over this long
+static uint32_t bootLedT0 = 0;    // when the boot light show started
 
 // Colours (r, g, b)
 #define COL_HELD  255, 255, 255   // unassigned switch while held (dim white)
@@ -640,6 +643,8 @@ uint32_t bootLed(float row, float col) {
   float peak = cfg.brightness * 2.0f;
   if (peak < 60) peak = 60;
   if (peak > BOOT_PEAK_MAX) peak = BOOT_PEAK_MAX;
+  uint32_t age = millis() - bootLedT0;                       // gentle fade-in softens the first current draw
+  if (age < BOOT_FADE_MS) peak *= (float)age / BOOT_FADE_MS;
   r *= peak; g *= peak; b *= peak;
   return Adafruit_NeoPixel::Color((uint8_t)(r > 255 ? 255 : (r < 0 ? 0 : r)),
                                   (uint8_t)(g > 255 ? 255 : (g < 0 ? 0 : g)),
@@ -1041,6 +1046,7 @@ void uiRunSync() {
 
 // ---------------------------------------------------------------- Arduino
 void setup() {
+  delay(POWER_SETTLE_MS);                                    // let a slow-rising supply settle before anything draws power
   Serial.begin(115200);
   Serial1.begin(31250, SERIAL_8N1, PIN_MIDI_RX, -1);        // MIDI in, RX only
   Serial2.begin(31250, SERIAL_8N1, -1, PIN_RACK_TX);        // rack out, TX only
@@ -1063,6 +1069,8 @@ void setup() {
   stripRight.begin();
   stripLeft.begin();
   stripBtn.begin();
+  stripRight.clear(); stripLeft.clear(); stripBtn.clear();   // start dark, whatever the data lines did at power-up
+  stripRight.show();  stripLeft.show();  stripBtn.show();
   applyBrightness();
   initLayout();
 
@@ -1076,6 +1084,7 @@ void setup() {
   ui.page = cfg.page;
   ui.bootStage = 1;                                          // LEDs start the boot light show right away
   ui.bootProg = 0;
+  bootLedT0 = millis();
   renderLeds();
   displayStart();                                            // boot animation, then the run screen
 

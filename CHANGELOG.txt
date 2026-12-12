@@ -1,6 +1,14 @@
 ESP Pedalboard (Yankello Effects) - Changelog
 ==============================================
 
+1.0.1
+-----
+- Power-up: 1 second settle delay at the very start of boot, before any LED
+  or screen activity and before the first message to the rack.
+- LEDs are cleared (dark) right after initialization.
+- Boot light show fades in over about 0.7 s instead of starting at full
+  brightness, to soften the startup current draw.
+
 1.0.0
 -----
 - First stable release.
