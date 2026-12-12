@@ -1,0 +1,64 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config set board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install "Adafruit NeoPixel" "GFX Library for Arduino"
+          arduino-cli core list
+          arduino-cli lib list
+
+      - name: Compile (ESP32 Dev Module, Minimal SPIFFS)
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs \
+            --warnings default \
+            --output-dir build \
+            ESP_Pedalboard
+
+      - name: Name the firmware file
+        run: |
+          VER=$(grep -m1 '#define FW_VERSION' ESP_Pedalboard/ESP_Pedalboard.ino | sed 's/.*"\(.*\)".*/\1/')
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          cp build/ESP_Pedalboard.ino.bin "build/ESP_Pedalboard_${VER}.bin"
+          ls -l build
+          echo "Firmware $VER: $(stat -c %s build/ESP_Pedalboard_${VER}.bin) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ESP_Pedalboard_${{ env.VER }}
+          path: build/ESP_Pedalboard_${{ env.VER }}.bin
+
+      # A new version number on main publishes a release with the .bin attached.
+      - name: Publish release for new versions
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${VER}" >/dev/null 2>&1; then
+            echo "Release v${VER} already exists, skipping."
+          else
+            gh release create "v${VER}" "build/ESP_Pedalboard_${VER}.bin" \
+              --title "ESP_Pedalboard ${VER}" \
+              --notes "Firmware ${VER}. See CHANGELOG.txt." \
+              --target "${GITHUB_SHA}"
+          fi
