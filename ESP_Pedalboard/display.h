@@ -817,84 +817,102 @@ static void fwBar(int r, int pct, const char *txt) {            // a progress ba
   bandEnd(0, BODY_Y + r * 54);
 }
 
+// Only the rows whose content changed are redrawn (a progress bar or the hold bar changes many times a second; repainting the whole screen each time flickers).
+static uint32_t fwKey[6];
+static void fwDrawReset() { for (int i = 0; i < 6; i++) fwKey[i] = 0; }
+static uint32_t fwMix(uint32_t h, const void *p, size_t n) { const uint8_t *b = (const uint8_t *)p; for (size_t k = 0; k < n; k++) { h ^= b[k]; h *= 16777619u; } return h; }
+static uint32_t fwMixS(uint32_t h, const char *t) { return t ? fwMix(h, t, strlen(t) + 1) : fwMix(h, "", 1); }
+static bool fwSame(int slot, uint32_t h) { if (!h) h = 1; if (fwKey[slot] == h) return true; fwKey[slot] = h; return false; }
+static void fwRow(int r, const char *label, const char *val, const TFont &vf, uint16_t vc, uint16_t lc = K_DIM) {
+  uint32_t h = fwMixS(fwMixS(2166136261u, label), val);
+  h = fwMix(h, &vf, sizeof(&vf)); h = fwMix(h, &vc, sizeof(vc)); h = fwMix(h, &lc, sizeof(lc));
+  if (!fwSame(r, h)) upRow(r, label, val, vf, vc, lc);
+}
+static void fwBarC(int r, int pct, const char *txt) {
+  uint32_t h = fwMix(fwMixS(777u, txt), &pct, sizeof(pct));
+  if (!fwSame(r, h)) fwBar(r, pct, txt);
+}
+static void fwHead() { if (!fwSame(4, 4242u)) drawHeader("UPDATES", "v" FW_VERSION); }
+static void fwFoot() { uint8_t st = fwUi.state, kd = fwUi.kind; uint32_t h = fwMix(fwMix(99u, &st, 1), &kd, 1); if (!fwSame(5, h)) drawFooter(nullptr, nullptr); }
+
 void drawFw() {
-  drawHeader("UPDATES", "v" FW_VERSION);
+  fwHead();
   char buf[64], ver[40];
   const char *chn = fwUi.chan == 1 ? "DEV" : "STABLE";
   switch (fwUi.state) {
     case FW_JOIN:
-      upRow(0, nullptr, "CONNECTING", F_LG, K_ACC);
-      upRow(1, "NETWORK", fwUi.ssid, F_MD, K_TXT);
-      upRow(2, fwUi.msg[0] ? fwUi.msg : "PLEASE WAIT...", nullptr, F_SM, K_DIM, fwUi.msg[0] ? K_AMBER : K_DIM);
-      upRow(3, nullptr, nullptr, F_SM, K_DIM);
-      drawFooter(nullptr, nullptr);
+      fwRow(0, nullptr, "CONNECTING", F_LG, K_ACC);
+      fwRow(1, "NETWORK", fwUi.ssid, F_MD, K_TXT);
+      fwRow(2, fwUi.msg[0] ? fwUi.msg : "PLEASE WAIT...", nullptr, F_SM, K_DIM, fwUi.msg[0] ? K_AMBER : K_DIM);
+      fwRow(3, nullptr, nullptr, F_SM, K_DIM);
+      fwFoot();
       break;
     case FW_CHECK:
-      upRow(0, nullptr, "CHECKING GITHUB", F_LG, K_ACC);
-      upRow(1, "CHANNEL", chn, F_MD, K_TXT);
+      fwRow(0, nullptr, "CHECKING GITHUB", F_LG, K_ACC);
+      fwRow(1, "CHANNEL", chn, F_MD, K_TXT);
       snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
-      upRow(2, "RUNNING", ver, F_MD, K_TXT);
-      upRow(3, "PLEASE WAIT...", nullptr, F_SM, K_DIM);
-      drawFooter(nullptr, nullptr);
+      fwRow(2, "RUNNING", ver, F_MD, K_TXT);
+      fwRow(3, "PLEASE WAIT...", nullptr, F_SM, K_DIM);
+      fwFoot();
       break;
     case FW_SAME:
-      upRow(0, nullptr, "UP TO DATE", F_LG, K_ACC);
+      fwRow(0, nullptr, "UP TO DATE", F_LG, K_ACC);
       snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
-      upRow(1, "RUNNING", ver, F_MD, K_TXT);
-      upRow(2, "CHANNEL", chn, F_MD, K_TXT);
-      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      fwRow(1, "RUNNING", ver, F_MD, K_TXT);
+      fwRow(2, "CHANNEL", chn, F_MD, K_TXT);
+      fwRow(3, nullptr, nullptr, F_SM, K_DIM);
       drawFooter("Nothing newer", "on GitHub");
       break;
     case FW_AVAIL: {
       const char *head = fwUi.kind == GK_UPDATE ? "UPDATE AVAILABLE" : (fwUi.kind == GK_DOWNGRADE ? "OLDER VERSION" : "OTHER VERSION");
-      upRow(0, nullptr, head, F_LG, fwUi.kind == GK_UPDATE ? K_ACC : K_AMBER);
+      fwRow(0, nullptr, head, F_LG, fwUi.kind == GK_UPDATE ? K_ACC : K_AMBER);
       snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
-      upRow(1, "CURRENT", ver, F_MD, K_TXT);
+      fwRow(1, "CURRENT", ver, F_MD, K_TXT);
       snprintf(ver, sizeof(ver), "v%s", fwUi.nw);
-      upRow(2, "ON GITHUB", ver, F_MD, K_ACC);
+      fwRow(2, "ON GITHUB", ver, F_MD, K_ACC);
       snprintf(buf, sizeof(buf), "CHANNEL: %s", chn);
-      upRow(3, buf, nullptr, F_SM, K_DIM);
-      drawFooter(nullptr, nullptr);
+      fwRow(3, buf, nullptr, F_SM, K_DIM);
+      fwFoot();
       break;
     }
     case FW_CONFIRM:
-      upRow(0, nullptr, "HOLD BOTH BUTTONS", F_LG, K_AMBER);
+      fwRow(0, nullptr, "HOLD BOTH BUTTONS", F_LG, K_AMBER);
       snprintf(buf, sizeof(buf), "FOR 3 SECONDS TO INSTALL v%s", fwUi.nw);
-      upRow(1, buf, nullptr, F_SM, K_ITEM, K_ITEM);
-      fwBar(2, fwUi.hold, nullptr);
-      upRow(3, "ANY SINGLE PRESS CANCELS", nullptr, F_SM, K_DIM);
-      drawFooter(nullptr, nullptr);
+      fwRow(1, buf, nullptr, F_SM, K_ITEM, K_ITEM);
+      fwBarC(2, fwUi.hold, nullptr);
+      fwRow(3, "ANY SINGLE PRESS CANCELS", nullptr, F_SM, K_DIM);
+      fwFoot();
       break;
     case FW_DOWNLOAD: {
       uint32_t kb = fwUi.kb, tot = fwUi.totalKb;
       int pct = tot ? (int)((uint64_t)kb * 100 / tot) : 0;
       if (pct > 100) pct = 100;
       snprintf(buf, sizeof(buf), "DOWNLOADING  %d%%", pct);
-      upRow(0, nullptr, buf, F_LG, K_ACC);
+      fwRow(0, nullptr, buf, F_LG, K_ACC);
       snprintf(buf, sizeof(buf), "%lu OF %lu KB", (unsigned long)kb, (unsigned long)tot);
-      fwBar(1, pct, buf);
-      upRow(2, nullptr, nullptr, F_SM, K_DIM);
-      upRow(3, "DO NOT POWER OFF", nullptr, F_SM, K_AMBER, K_AMBER);
-      drawFooter(nullptr, nullptr);
+      fwBarC(1, pct, buf);
+      fwRow(2, nullptr, nullptr, F_SM, K_DIM);
+      fwRow(3, "DO NOT POWER OFF", nullptr, F_SM, K_AMBER, K_AMBER);
+      fwFoot();
       break;
     }
     case FW_DONE:
-      upRow(0, nullptr, "UPDATED", F_LG, K_ACC);
-      upRow(1, "RESTARTING...", nullptr, F_SM, K_DIM);
-      upRow(2, nullptr, nullptr, F_SM, K_DIM);
-      upRow(3, nullptr, nullptr, F_SM, K_DIM);
-      drawFooter(nullptr, nullptr);
+      fwRow(0, nullptr, "UPDATED", F_LG, K_ACC);
+      fwRow(1, "RESTARTING...", nullptr, F_SM, K_DIM);
+      fwRow(2, nullptr, nullptr, F_SM, K_DIM);
+      fwRow(3, nullptr, nullptr, F_SM, K_DIM);
+      fwFoot();
       break;
     default:                                                    // FW_ERR
-      upRow(0, nullptr, "COULDN'T UPDATE", F_LG, K_AMBER);
-      upRow(1, fwUi.msg, nullptr, F_SM, K_ITEM, K_ITEM);
+      fwRow(0, nullptr, "COULDN'T UPDATE", F_LG, K_AMBER);
+      fwRow(1, fwUi.msg, nullptr, F_SM, K_ITEM, K_ITEM);
       if (fwUi.detail[0]) {
-        upRow(2, fwUi.detail, nullptr, F_SM, K_DIM);
-        if (fwUi.heapKb) { snprintf(buf, sizeof(buf), "MEMORY FREE %u KB, LARGEST BLOCK %u KB", (unsigned)fwUi.heapKb, (unsigned)fwUi.blockKb); upRow(3, buf, nullptr, F_SM, K_DIM); }
-        else upRow(3, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM);
+        fwRow(2, fwUi.detail, nullptr, F_SM, K_DIM);
+        if (fwUi.heapKb) { snprintf(buf, sizeof(buf), "MEMORY FREE %u KB, LARGEST BLOCK %u KB", (unsigned)fwUi.heapKb, (unsigned)fwUi.blockKb); fwRow(3, buf, nullptr, F_SM, K_DIM); }
+        else fwRow(3, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM);
       }
-      else                { upRow(2, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM); upRow(3, nullptr, nullptr, F_SM, K_DIM); }
-      drawFooter(nullptr, nullptr);
+      else                { fwRow(2, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM); fwRow(3, nullptr, nullptr, F_SM, K_DIM); }
+      fwFoot();
       break;
   }
 }
@@ -1596,6 +1614,7 @@ void displayTick() {
   } else {
     uint32_t v = ui.version;
     if (shownMode != m || shownVersion != v) {
+      if (shownMode != m) fwDrawReset();                  // a different screen was showing: redraw every row of the update screen
       shownMode = m;
       shownVersion = v;
       drawScreen(m);
