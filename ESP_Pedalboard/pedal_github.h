@@ -140,6 +140,23 @@ struct GhScan : public Stream {
   }
 };
 
+// Open the connection and send the request. A secure connection can drop during the handshake (a reset or a lost packet on the way),
+// which looks like "generic error": try once more before giving up.
+static int ghGet(NetworkClientSecure &cl, HTTPClient &http, const char *url, bool json) {
+  ghOpen(cl, http, url, json);
+  int code = http.GET();
+  if (code < 0) {
+    ghTlsDetail(cl);                                              // keep the reason (and a line in the Serial Monitor) from the first try
+    http.end();
+    cl.stop();
+    delay(1500);
+    ghOpen(cl, http, url, json);
+    code = http.GET();
+    Serial.printf("GitHub: second try: %d\n", code);
+  }
+  return code;
+}
+
 // ---- ask GitHub for the newest firmware on a channel
 static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   memset(&out, 0, sizeof(out));
@@ -151,8 +168,7 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/%s", GH_REPO, ch == GH_CH_DEV ? "tags/dev" : "latest");
   NetworkClientSecure cl;
   HTTPClient http;
-  ghOpen(cl, http, url, true);
-  int code = http.GET();
+  int code = ghGet(cl, http, url, true);
   if (code == 404) { http.end(); snprintf(err, en, ch == GH_CH_DEV ? "NO DEV BUILD PUBLISHED YET" : "NO RELEASE PUBLISHED YET"); return false; }
   if (code != 200) {
     if (code < 0) { ghTlsDetail(cl); snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code); }
@@ -215,8 +231,7 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
   if (!buf) { Update.abort(); snprintf(err, en, "OUT OF MEMORY"); return false; }
   NetworkClientSecure cl;
   HTTPClient http;
-  ghOpen(cl, http, gi.url, false);
-  int code = http.GET();
+  int code = ghGet(cl, http, gi.url, false);
   if (code != 200) {
     if (code < 0) { ghTlsDetail(cl); snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code); }
     else          snprintf(err, en, "DOWNLOAD REFUSED (%d)", code);
