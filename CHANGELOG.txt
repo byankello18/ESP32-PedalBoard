@@ -12,6 +12,11 @@ ESP Pedalboard (Yankello Effects) - Changelog
   the UFO theme) and sends the web page in pieces, so the secure connection
   and the page have room to work.
 - The update error screen shows the reason (certificate, DNS, memory).
+- The update check reads GitHub's answer as it arrives instead of holding it
+  in memory, and the install reserves its memory before connecting, so both
+  work on a busy heap. WiFi power saving is off on the update screens (it
+  made the screen flicker).
+- The update screen only redraws the rows that changed.
 
 1.0.2
 -----
