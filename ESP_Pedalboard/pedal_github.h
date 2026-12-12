@@ -103,7 +103,7 @@ static void ghOpen(NetworkClientSecure &cl, HTTPClient &http, const char *url, b
 }
 
 // ---- ask GitHub for the newest firmware on a channel
-static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
+static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   memset(&out, 0, sizeof(out));
   ghDetail[0] = 0; ghHeapKb = ghBlockKb = 0;
   if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
@@ -126,11 +126,18 @@ static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
   if (sz > GH_MAX_JSON) { http.end(); snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
   String js = http.getString();
   http.end();
+  int gotLen = js.length();
   if (js.length() > GH_MAX_JSON) { snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
 
   // First asset named ESP_Pedalboard_<version>.bin. Its "size" and "digest" come before its browser_download_url.
   int n = js.indexOf("\"name\":\"" GH_ASSET_PREFIX);
-  if (n < 0) { snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE"); return false; }
+  if (n < 0) {
+    snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE");
+    snprintf(ghDetail, sizeof(ghDetail), "GOT %d OF %d BYTES", gotLen, sz);       // a short answer means it was cut off on the way
+    Serial.printf("GitHub: no firmware file in the answer (%d bytes, size announced %d). Start: %.160s\n", gotLen, sz, js.c_str());
+    Serial.printf("GitHub: end of answer: %s\n", gotLen > 160 ? js.c_str() + gotLen - 160 : "");
+    return false;
+  }
   int nameStart = n + 8, nameEnd = js.indexOf('"', nameStart);
   int u = js.indexOf("\"browser_download_url\":\"", n);
   if (nameEnd < 0 || u < 0) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
@@ -155,6 +162,13 @@ static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
   }
   if (out.size < 100000 || out.size > 1900000) { snprintf(err, en, "UNEXPECTED FILE SIZE FROM GITHUB"); return false; }
   return true;
+}
+
+static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {   // one retry if the answer came back without the file (cut off, or not up to date yet)
+  if (ghFetchOnce(ch, out, err, en)) return true;
+  if (strncmp(err, "NO FIRMWARE FILE", 16) != 0 && strncmp(err, "UNEXPECTED ANSWER", 17) != 0) return false;
+  delay(2000);
+  return ghFetchOnce(ch, out, err, en);
 }
 
 // ---- download and install. 'tick' is called often (keeps the screen / web page alive); 'prog' gets bytes so far.
