@@ -1,6 +1,18 @@
 ESP Pedalboard (Yankello Effects) - Changelog
 ==============================================
 
+1.1.0
+-----
+- Update from GitHub: Settings > CHECK FOR UPDATES on the unit (left button
+  cancels, right button updates, then hold both buttons for 3 seconds to
+  confirm). The web page Firmware tab has the same, with a Stable / Dev
+  channel choice, and still has the file upload.
+- Stable = the latest release; Dev = the rolling test build.
+- Frees about 25 KB of memory at boot (the big UFO sprite is only built for
+  the UFO theme) and sends the web page in pieces, so the secure connection
+  and the page have room to work.
+- The update error screen shows the reason (certificate, DNS, memory).
+
 1.0.2
 -----
 - LED data pins (GPIO 4, 27, 19) are driven low as the very first step of
