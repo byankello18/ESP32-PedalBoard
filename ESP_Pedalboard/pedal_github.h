@@ -69,6 +69,28 @@ static bool ghTimeSync(char *err, size_t en) {
   return true;
 }
 
+// Why the last attempt failed, in more detail than the one-line message (shown under it, and sent to the Serial Monitor).
+static char ghDetail[64] = "";
+static uint16_t ghHeapKb = 0, ghBlockKb = 0;                      // free memory when it failed (a secure connection needs a lot)
+
+static void ghTlsDetail(NetworkClientSecure &cl) {                // the secure layer's own reason, e.g. a certificate problem
+  char b[64] = "";
+  int c = cl.lastError(b, sizeof(b));
+  for (char *q = b; *q; q++) *q = toupper((unsigned char)*q);
+  snprintf(ghDetail, sizeof(ghDetail), "%s", b[0] ? b : "NO DETAIL");
+  ghHeapKb = ESP.getFreeHeap() / 1024; ghBlockKb = ESP.getMaxAllocHeap() / 1024;
+  Serial.printf("GitHub: secure connection failed: %d (%s), free memory %u KB, largest block %u KB\n", c, b, (unsigned)ghHeapKb, (unsigned)ghBlockKb);
+}
+
+static bool ghDns(char *err, size_t en) {                         // can this network find GitHub at all?
+  IPAddress ip;
+  if (WiFi.hostByName("api.github.com", ip)) return true;
+  snprintf(err, en, "CAN'T FIND GITHUB (DNS)");
+  snprintf(ghDetail, sizeof(ghDetail), "DNS SERVER %s", WiFi.dnsIP().toString().c_str());
+  Serial.printf("GitHub: DNS lookup failed (DNS server %s)\n", WiFi.dnsIP().toString().c_str());
+  return false;
+}
+
 static void ghOpen(NetworkClientSecure &cl, HTTPClient &http, const char *url, bool json) {
   cl.useBuiltinCACertBundle();
   cl.setHandshakeTimeout(GH_NET_TIMEOUT);
@@ -83,8 +105,10 @@ static void ghOpen(NetworkClientSecure &cl, HTTPClient &http, const char *url, b
 // ---- ask GitHub for the newest firmware on a channel
 static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
   memset(&out, 0, sizeof(out));
+  ghDetail[0] = 0; ghHeapKb = ghBlockKb = 0;
   if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
   if (!ghTimeSync(err, en)) return false;
+  if (!ghDns(err, en)) return false;
   char url[120];
   snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/%s", GH_REPO, ch == GH_CH_DEV ? "tags/dev" : "latest");
   NetworkClientSecure cl;
@@ -93,9 +117,9 @@ static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
   int code = http.GET();
   if (code == 404) { http.end(); snprintf(err, en, ch == GH_CH_DEV ? "NO DEV BUILD PUBLISHED YET" : "NO RELEASE PUBLISHED YET"); return false; }
   if (code != 200) {
-    http.end();
-    if (code < 0) snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code);
+    if (code < 0) { ghTlsDetail(cl); snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code); }
     else          snprintf(err, en, "GITHUB ANSWERED %d", code);
+    http.end();
     return false;
   }
   int sz = http.getSize();
@@ -135,6 +159,7 @@ static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
 
 // ---- download and install. 'tick' is called often (keeps the screen / web page alive); 'prog' gets bytes so far.
 static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t done, uint32_t total), char *err, size_t en) {
+  ghDetail[0] = 0;
   if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
   if (!ghTimeSync(err, en)) return false;
   NetworkClientSecure cl;
@@ -142,9 +167,9 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
   ghOpen(cl, http, gi.url, false);
   int code = http.GET();
   if (code != 200) {
-    http.end();
-    if (code < 0) snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code);
+    if (code < 0) { ghTlsDetail(cl); snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code); }
     else          snprintf(err, en, "DOWNLOAD REFUSED (%d)", code);
+    http.end();
     return false;
   }
   int len = http.getSize();
@@ -223,12 +248,16 @@ void fwLabels() {
 static void fwSet(uint8_t st) { fwUi.state = st; fwLabels(); ui.version = ui.version + 1; }
 static void fwFail(const char *m) {
   strncpy(fwUi.msg, m, sizeof(fwUi.msg) - 1); fwUi.msg[sizeof(fwUi.msg) - 1] = 0;
+  strncpy(fwUi.detail, ghDetail, sizeof(fwUi.detail) - 1); fwUi.detail[sizeof(fwUi.detail) - 1] = 0;
+  fwUi.heapKb = ghHeapKb; fwUi.blockKb = ghBlockKb;
+  ghDetail[0] = 0;
   WiFi.disconnect(true);
   fwSet(FW_ERR);
 }
 
 static void fwBegin() {
   memset(&fwUi, 0, sizeof(fwUi));
+  ghDetail[0] = 0;
   fwUi.chan = ghChannel();
   strncpy(fwUi.cur, FW_VERSION, sizeof(fwUi.cur) - 1);
   fwHoldStart = fwSingleStart = 0; fwArmed = false; fwRestartAt = 0;
@@ -342,7 +371,7 @@ static void fwStep(bool a, bool b, bool pa, bool pb) {
 // ================================================================ on the web page (WIFI MODE)
 static bool    ghWebPending = false;
 static uint8_t ghWebState = 0;                                    // 0 idle, 1 installing, 2 done, 3 failed
-static char    ghWebErr[48] = "";
+static char    ghWebErr[120] = "";
 static GhInfo  ghWebInfo;
 
 static void ghWebKeepAlive() { upServer.handleClient(); }
@@ -354,6 +383,7 @@ static void ghWebProgress(uint32_t done, uint32_t total) {
 static void ghWebCheck() {                                        // GET /api/fwcheck
   char err[48] = "";
   String o;
+  ghDetail[0] = 0;
   if (upApMode || WiFi.status() != WL_CONNECTED) {
     snprintf(err, sizeof(err), "JOIN YOUR HOME NETWORK FIRST (NETWORK TAB)");
   } else {
@@ -368,6 +398,8 @@ static void ghWebCheck() {                                        // GET /api/fw
   }
   o = "{\"ok\":0,\"err\":\"";
   for (const char *p = err; *p; p++) { if (*p == '"' || *p == '\\') o += '\\'; o += *p; }
+  if (ghDetail[0]) { o += " - "; for (const char *p = ghDetail; *p; p++) { if (*p == '"' || *p == '\\') o += '\\'; o += *p; } }
+  if (ghHeapKb) { char m[48]; snprintf(m, sizeof(m), " (FREE MEMORY %u KB, LARGEST BLOCK %u KB)", (unsigned)ghHeapKb, (unsigned)ghBlockKb); o += m; }
   o += "\"}";
   upServer.send(200, "application/json", o);
 }
@@ -403,7 +435,7 @@ static void ghWebTick() {                                         // called from
     upRestartAt = millis() + 2500;                                // long enough for the page to see "done"
   } else {
     ghWebState = 3;
-    snprintf(ghWebErr, sizeof(ghWebErr), "%s", err);
+    snprintf(ghWebErr, sizeof(ghWebErr), "%s%s%s", err, ghDetail[0] ? " - " : "", ghDetail);
     upUi.dl = 0;
     upSet(upApMode ? UP_SETUP : UP_READY);                        // stay in WiFi mode so you can try again
   }

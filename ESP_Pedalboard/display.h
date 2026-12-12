@@ -888,8 +888,12 @@ void drawFw() {
     default:                                                    // FW_ERR
       upRow(0, nullptr, "COULDN'T UPDATE", F_LG, K_AMBER);
       upRow(1, fwUi.msg, nullptr, F_SM, K_ITEM, K_ITEM);
-      upRow(2, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM);
-      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      if (fwUi.detail[0]) {
+        upRow(2, fwUi.detail, nullptr, F_SM, K_DIM);
+        if (fwUi.heapKb) { snprintf(buf, sizeof(buf), "MEMORY FREE %u KB, LARGEST BLOCK %u KB", (unsigned)fwUi.heapKb, (unsigned)fwUi.blockKb); upRow(3, buf, nullptr, F_SM, K_DIM); }
+        else upRow(3, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM);
+      }
+      else                { upRow(2, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM); upRow(3, nullptr, nullptr, F_SM, K_DIM); }
       drawFooter(nullptr, nullptr);
       break;
   }

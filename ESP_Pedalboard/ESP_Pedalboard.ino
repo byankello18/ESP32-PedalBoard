@@ -171,6 +171,8 @@ struct FwUi {
   char              cur[28];             // running version
   char              nw[28];              // version found on GitHub
   char              msg[48];             // error / hint line
+  char              detail[64];          // error: the underlying reason, when there is one
+  uint16_t          heapKb, blockKb;     // error: free memory and its largest block, when the secure connection failed
   volatile uint32_t kb, totalKb;         // download progress
   volatile uint8_t  hold;                // confirm screen: 0..100 % of the 3 second hold
 };
