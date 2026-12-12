@@ -176,6 +176,19 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
   ghDetail[0] = 0;
   if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
   if (!ghTimeSync(err, en)) return false;
+  // Reserve the update's own memory first: once the secure connection is open (it holds about 40 KB) there may be no free block left for it.
+  Update.abort();                                                 // clears anything left over from an earlier attempt
+  if (!Update.begin(gi.size)) {
+    char b[48]; snprintf(b, sizeof(b), "%s", Update.errorString());
+    for (char *q = b; *q; q++) *q = toupper((unsigned char)*q);
+    ghHeapKb = ESP.getFreeHeap() / 1024; ghBlockKb = ESP.getMaxAllocHeap() / 1024;
+    snprintf(ghDetail, sizeof(ghDetail), "%s", b);
+    Serial.printf("GitHub: Update.begin(%u) failed: %s, free memory %u KB, largest block %u KB\n", (unsigned)gi.size, b, (unsigned)ghHeapKb, (unsigned)ghBlockKb);
+    snprintf(err, en, "COULDN'T START THE UPDATE");
+    return false;
+  }
+  uint8_t *buf = (uint8_t *)malloc(2048);
+  if (!buf) { Update.abort(); snprintf(err, en, "OUT OF MEMORY"); return false; }
   NetworkClientSecure cl;
   HTTPClient http;
   ghOpen(cl, http, gi.url, false);
@@ -183,15 +196,11 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
   if (code != 200) {
     if (code < 0) { ghTlsDetail(cl); snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code); }
     else          snprintf(err, en, "DOWNLOAD REFUSED (%d)", code);
-    http.end();
+    Update.abort(); free(buf); http.end();
     return false;
   }
   int len = http.getSize();
-  if (len > 0 && (uint32_t)len != gi.size) { http.end(); snprintf(err, en, "FILE SIZE DOES NOT MATCH THE RELEASE"); return false; }
-  if (!Update.begin(gi.size)) { http.end(); snprintf(err, en, "NOT ENOUGH SPACE FOR UPDATE"); return false; }
-
-  uint8_t *buf = (uint8_t *)malloc(2048);
-  if (!buf) { Update.abort(); http.end(); snprintf(err, en, "OUT OF MEMORY"); return false; }
+  if (len > 0 && (uint32_t)len != gi.size) { Update.abort(); free(buf); http.end(); snprintf(err, en, "FILE SIZE DOES NOT MATCH THE RELEASE"); return false; }
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
   mbedtls_sha256_starts(&sha, 0);
