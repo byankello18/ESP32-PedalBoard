@@ -133,6 +133,7 @@ static void upStartJoin(const char *ssid, const char *pass) {
 }
 
 static void upJoined() {
+  Serial.printf("WiFi joined: free memory %u KB, largest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
   strncpy(upUi.ip, WiFi.localIP().toString().c_str(), sizeof(upUi.ip) - 1);
   MDNS.begin("pedalboard");                                       // also reachable as pedalboard.local
   upMdnsOn = true;
@@ -358,13 +359,13 @@ load().then(function(){var h=location.hash.slice(1);show(S.ap?'ne':(/^(ch|se|ne|
 )UPA";
 
 // ---- web page + the little API it talks to
-static void upSendApp() {
-  String p;
-  p.reserve(sizeof(UP_HEAD) + sizeof(UP_APP) + 16);
-  p = UP_HEAD;
-  p += UP_APP;
+static void upSendApp() {                                         // sent in pieces: one 43 KB String would need a free block that low memory can't give
   upServer.sendHeader("Cache-Control", "no-store");
-  upServer.send(200, "text/html", p);
+  upServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  upServer.send(200, "text/html", "");
+  upServer.sendContent_P(UP_HEAD);
+  upServer.sendContent_P(UP_APP);
+  upServer.sendContent("");                                       // ends the chunked reply
 }
 
 static void upRedirect(const char *to) { upServer.sendHeader("Location", to); upServer.send(302, "text/plain", ""); }

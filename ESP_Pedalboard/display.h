@@ -1606,13 +1606,16 @@ void displayTick() {
 void displayTask(void *) {
   gfx->begin();
   gfx->fillScreen(BLACK);
-  bakeUfo(ufoBig, 1.1f);
   bakeUfo(ufoSmall, 0.4f);
   switch (cfg.theme) {
     case THEME_DEFAULT: playBootDefault(); break;
     case THEME_TUBE:    playBootTube(); break;
     case THEME_AURORA:  playBootAurora(); break;
-    default:            playBoot(); break;
+    default:
+      bakeUfo(ufoBig, 1.1f);                         // the big saucer is only used by this boot animation (25 KB)
+      playBoot();
+      free(ufoBig.px); ufoBig.px = nullptr;          // give it back: the secure connection for updates needs a large free block
+      break;
   }
   lastMs = millis();
   lastPress = ui.pressCount;
