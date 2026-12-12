@@ -1,6 +1,12 @@
 ESP Pedalboard (Yankello Effects) - Changelog
 ==============================================
 
+1.0.2
+-----
+- LED data pins (GPIO 4, 27, 19) are driven low as the very first step of
+  boot, before the settle delay, so they cannot float and light the LEDs
+  from noise while the delay runs.
+
 1.0.1
 -----
 - Power-up: 1 second settle delay at the very start of boot, before any LED

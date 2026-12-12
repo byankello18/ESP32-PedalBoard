@@ -50,7 +50,7 @@
 
 // Firmware version, shown on the menu, the SYSTEM page, the WiFi page and in the Serial Monitor at start-up.
 //   1.0.0 = production      1.0.0RCn = release candidate      0.X.0 = major changes      0.0.X = minor changes (before 1.0.0)
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.0.2"
 
 // ---------------------------------------------------------------- Constants
 #define NUM_SW      24
@@ -1046,6 +1046,9 @@ void uiRunSync() {
 
 // ---------------------------------------------------------------- Arduino
 void setup() {
+  pinMode(PIN_LED_RIGHT, OUTPUT); digitalWrite(PIN_LED_RIGHT, LOW);   // hold the LED data lines low right away so
+  pinMode(PIN_LED_LEFT,  OUTPUT); digitalWrite(PIN_LED_LEFT,  LOW);   // they cannot float and be read as data
+  pinMode(PIN_LED_BTN,   OUTPUT); digitalWrite(PIN_LED_BTN,   LOW);
   delay(POWER_SETTLE_MS);                                    // let a slow-rising supply settle before anything draws power
   Serial.begin(115200);
   Serial1.begin(31250, SERIAL_8N1, PIN_MIDI_RX, -1);        // MIDI in, RX only
