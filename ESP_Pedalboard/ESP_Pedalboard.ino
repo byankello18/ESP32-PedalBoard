@@ -1112,7 +1112,8 @@ void setup() {
   loadConfig();
   loadNames();
   loadColors();
-  fwChanSel = (prefs.getUChar("fwchan", 0) == 1) ? 1 : 0;
+  { uint8_t c = prefs.getUChar("fwchan", 255);               // nothing saved yet: a dev build follows the dev channel, a normal build the stable one
+    fwChanSel = (c == 255) ? (strstr(FW_VERSION, "-dev.") ? 1 : 0) : (c == 1 ? 1 : 0); }
   ui.nameCh = -1;
   if (!allocWork()) Serial.println("ERROR: not enough memory for the display buffer");
 
