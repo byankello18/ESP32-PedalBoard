@@ -102,6 +102,44 @@ static void ghOpen(NetworkClientSecure &cl, HTTPClient &http, const char *url, b
   if (json) http.addHeader("Accept", "application/vnd.github+json");
 }
 
+// Picks the first firmware asset out of GitHub's answer while it is being received (a plain String of the whole answer needs one
+// free block of about 4 KB, which a busy heap may not have, and then comes back empty). The values come in this order in the answer:
+// asset name, size, digest, download address.
+struct GhScan : public Stream {
+  size_t total = 0;
+  bool   found[4] = {false, false, false, false};
+  bool   over = false;                                            // a value was longer than it should be
+  char   val[4][304];
+  int8_t cap = -1;
+  size_t capLen = 0;
+  uint8_t idx[4] = {0, 0, 0, 0};
+  const char *pat[4] = {"\"name\":\"" GH_ASSET_PREFIX, "\"size\":", "\"digest\":\"sha256:", "\"browser_download_url\":\""};
+  GhScan() { for (int i = 0; i < 4; i++) val[i][0] = 0; }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+  size_t write(uint8_t c) override { feed(c); return 1; }
+  size_t write(const uint8_t *b, size_t n) override { for (size_t k = 0; k < n; k++) feed(b[k]); return n; }
+  void endCap() { val[cap][capLen] = 0; found[cap] = true; cap = -1; }
+  void feed(uint8_t c) {
+    total++;
+    if (cap >= 0) {
+      size_t lim = cap == 0 ? 40 : (cap == 1 ? 12 : (cap == 2 ? 65 : 300));
+      bool stop = (cap == 1) ? !(c >= '0' && c <= '9') : (cap == 2 ? capLen >= 64 : c == '"');
+      if (stop) { endCap(); return; }
+      if (capLen < lim - 1) val[cap][capLen++] = (char)c; else over = true;
+      return;
+    }
+    for (int p = 0; p < 4; p++) {
+      if (found[p] || (p > 0 && !found[0])) continue;
+      if (c == (uint8_t)pat[p][idx[p]]) {
+        if (!pat[p][++idx[p]]) { idx[p] = 0; cap = p; capLen = 0; return; }
+      } else idx[p] = (c == (uint8_t)pat[p][0]) ? 1 : 0;
+    }
+  }
+};
+
 // ---- ask GitHub for the newest firmware on a channel
 static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   memset(&out, 0, sizeof(out));
@@ -124,42 +162,28 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   }
   int sz = http.getSize();
   if (sz > GH_MAX_JSON) { http.end(); snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
-  String js = http.getString();
+  GhScan sc;                                                      // read as it arrives: no block of memory the size of the answer is needed
+  http.writeToStream(&sc);
   http.end();
-  int gotLen = js.length();
-  if (js.length() > GH_MAX_JSON) { snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
+  int gotLen = (int)sc.total;
 
-  // First asset named ESP_Pedalboard_<version>.bin. Its "size" and "digest" come before its browser_download_url.
-  int n = js.indexOf("\"name\":\"" GH_ASSET_PREFIX);
-  if (n < 0) {
+  if (!sc.found[0]) {
     snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE");
     snprintf(ghDetail, sizeof(ghDetail), "GOT %d OF %d BYTES", gotLen, sz);       // a short answer means it was cut off on the way
-    Serial.printf("GitHub: no firmware file in the answer (%d bytes, size announced %d). Start: %.160s\n", gotLen, sz, js.c_str());
-    Serial.printf("GitHub: end of answer: %s\n", gotLen > 160 ? js.c_str() + gotLen - 160 : "");
+    Serial.printf("GitHub: no firmware file in the answer (%d bytes, size announced %d)\n", gotLen, sz);
     return false;
   }
-  int nameStart = n + 8, nameEnd = js.indexOf('"', nameStart);
-  int u = js.indexOf("\"browser_download_url\":\"", n);
-  if (nameEnd < 0 || u < 0) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
-  u += 24;
-  int ue = js.indexOf('"', u);
-  if (ue < 0) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
-  String name = js.substring(nameStart, nameEnd);
-  if (!name.endsWith(".bin")) { snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE"); return false; }
-  String ver = name.substring(strlen(GH_ASSET_PREFIX), name.length() - 4);
-  String link = js.substring(u, ue);
-  if (!ver.length() || ver.length() >= sizeof(out.ver) || link.length() >= sizeof(out.url) || !link.startsWith("https://")) {
+  if (!sc.found[3]) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
+  size_t nl = strlen(sc.val[0]);
+  if (nl < 5 || strcmp(sc.val[0] + nl - 4, ".bin") != 0) { snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE"); return false; }
+  sc.val[0][nl - 4] = 0;                                          // "<version>.bin" -> "<version>"
+  if (!sc.val[0][0] || strlen(sc.val[0]) >= sizeof(out.ver) || sc.over || strlen(sc.val[3]) >= sizeof(out.url) || strncmp(sc.val[3], "https://", 8) != 0) {
     snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false;
   }
-  strcpy(out.ver, ver.c_str());
-  strcpy(out.url, link.c_str());
-  int s = js.indexOf("\"size\":", n);
-  if (s >= 0 && s < u) out.size = (uint32_t)js.substring(s + 7, s + 7 + 10).toInt();
-  int d = js.indexOf("\"digest\":\"sha256:", n);
-  if (d >= 0 && d < u) {
-    String h = js.substring(d + 17, d + 17 + 64);
-    if (h.length() == 64) strcpy(out.sha, h.c_str());
-  }
+  strcpy(out.ver, sc.val[0]);
+  strcpy(out.url, sc.val[3]);
+  if (sc.found[1]) out.size = (uint32_t)strtoul(sc.val[1], nullptr, 10);
+  if (sc.found[2] && strlen(sc.val[2]) == 64) strcpy(out.sha, sc.val[2]);
   if (out.size < 100000 || out.size > 1900000) { snprintf(err, en, "UNEXPECTED FILE SIZE FROM GITHUB"); return false; }
   return true;
 }
