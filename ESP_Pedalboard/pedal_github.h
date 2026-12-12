@@ -275,6 +275,7 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
 static GhInfo   fwInfo;
 static uint32_t fwJoinStart = 0, fwRestartAt = 0, fwHoldStart = 0, fwSingleStart = 0, fwLastBump = 0;
 static bool     fwArmed = false;
+static char     fwAutoVer[28] = "";                              // set when the web page asked for an install: that version goes in without the confirm screen
 static uint8_t  fwBtnPrev = 0;
 
 void setBtns(const char *l0, uint8_t c0, bool e0, const char *l1, uint8_t c1, bool e1);   // main sketch
@@ -350,7 +351,8 @@ static void fwWork() {
       strncpy(fwUi.nw, fwInfo.ver, sizeof(fwUi.nw) - 1);
       fwUi.kind = ghKind(fwUi.cur, fwInfo.ver);
       Serial.printf("GitHub %s: running %s, newest %s (kind %d)\n", ghChannelName(fwUi.chan), fwUi.cur, fwInfo.ver, fwUi.kind);
-      fwSet(fwUi.kind == GK_SAME ? FW_SAME : FW_AVAIL);
+      if (fwAutoVer[0] && fwUi.kind != GK_SAME && !strcmp(fwAutoVer, fwInfo.ver)) { fwAutoVer[0] = 0; fwUi.kb = 0; fwSet(FW_DOWNLOAD); }
+      else { fwAutoVer[0] = 0; fwSet(fwUi.kind == GK_SAME ? FW_SAME : FW_AVAIL); }
     } else if (millis() - fwJoinStart > FW_JOIN_TIMEOUT) {
       const char *t = upReasonText(upReason);
       char m[48];
@@ -417,16 +419,7 @@ static void fwStep(bool a, bool b, bool pa, bool pb) {
 }
 
 // ================================================================ on the web page (WIFI MODE)
-static bool    ghWebPending = false;
-static uint8_t ghWebState = 0;                                    // 0 idle, 1 installing, 2 done, 3 failed
-static char    ghWebErr[120] = "";
 static GhInfo  ghWebInfo;
-
-static void ghWebKeepAlive() { upServer.handleClient(); }
-static void ghWebProgress(uint32_t done, uint32_t total) {
-  upUi.kb = done / 1024; upUi.totalKb = (total + 1023) / 1024;
-  if (millis() - upLastBump > 250) { upLastBump = millis(); upBump(); }
-}
 
 static void ghWebCheck() {                                        // GET /api/fwcheck
   char err[48] = "";
@@ -452,16 +445,13 @@ static void ghWebCheck() {                                        // GET /api/fw
   upServer.send(200, "application/json", o);
 }
 
+// Installing from the web page: with the web server running and the browser connected there is not enough memory left for the secure
+// download, so the unit restarts and does it on its own screen (the same path as CHECK FOR UPDATES), skipping the confirm screen.
 static void ghWebInstall() {                                      // POST /api/fwinstall (installs what the last check found)
-  if (!ghWebInfo.url[0] || ghWebState == 1) { upServer.send(400, "text/plain", "Check for updates first."); return; }
-  ghWebPending = true; ghWebState = 1; ghWebErr[0] = 0;
+  if (!ghWebInfo.url[0]) { upServer.send(400, "text/plain", "Check for updates first."); return; }
+  prefs.putString("fwauto", ghWebInfo.ver);                       // the version the page showed: only that one is installed without asking
   upServer.send(200, "text/plain", "OK");
-}
-
-static void ghWebStatus() {                                       // GET /api/fwstatus
-  char tmp[160];
-  snprintf(tmp, sizeof(tmp), "{\"st\":%d,\"kb\":%lu,\"tot\":%lu,\"err\":\"%s\"}", ghWebState, (unsigned long)upUi.kb, (unsigned long)upUi.totalKb, ghWebErr);
-  upServer.send(200, "application/json", tmp);
+  upRestartAt = millis() + 1200;
 }
 
 static void ghWebChannel() {                                      // POST /api/fwchan
@@ -470,21 +460,13 @@ static void ghWebChannel() {                                      // POST /api/f
   upServer.send(200, "text/plain", "OK");
 }
 
-static void ghWebTick() {                                         // called from updateTick()
-  if (!ghWebPending) return;
-  ghWebPending = false;
-  upUi.dl = 1; upUi.kb = 0; upUi.totalKb = (ghWebInfo.size + 1023) / 1024;
-  upSet(UP_UPLOADING);
-  char err[48] = "";
-  if (ghInstall(ghWebInfo, ghWebKeepAlive, ghWebProgress, err, sizeof(err))) {
-    ghWebState = 2;
-    upMsg(""); upUi.dl = 0;
-    upSet(UP_DONE);
-    upRestartAt = millis() + 2500;                                // long enough for the page to see "done"
-  } else {
-    ghWebState = 3;
-    snprintf(ghWebErr, sizeof(ghWebErr), "%s%s%s", err, ghDetail[0] ? " - " : "", ghDetail);
-    upUi.dl = 0;
-    upSet(upApMode ? UP_SETUP : UP_READY);                        // stay in WiFi mode so you can try again
-  }
+// At power-up: the web page asked for an install, so go straight to the update screens and install it.
+void fwAutoBoot() {
+  char v[28] = "";
+  prefs.getString("fwauto", v, sizeof(v));
+  if (!v[0]) return;
+  prefs.remove("fwauto");                                         // once only: a failed attempt must not repeat on every restart
+  strncpy(fwAutoVer, v, sizeof(fwAutoVer) - 1);
+  uiGo(UI_FW, 0);
+  fwBegin();
 }

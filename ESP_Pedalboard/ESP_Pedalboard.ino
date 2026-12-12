@@ -1141,6 +1141,7 @@ void setup() {
   renderLeds();
   displayStart();                                            // boot animation, then the run screen
 
+  fwAutoBoot();                                              // the web page asked for an install: do it now (pedal_github.h)
   Serial.println("Pedalboard v" FW_VERSION " ready. Type ? for commands.");
   Serial.printf("Free memory: %u bytes\n", (unsigned)ESP.getFreeHeap());
   printStatus();

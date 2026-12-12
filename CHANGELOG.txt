@@ -17,6 +17,9 @@ ESP Pedalboard (Yankello Effects) - Changelog
   work on a busy heap. WiFi power saving is off on the update screens (it
   made the screen flicker).
 - The update screen only redraws the rows that changed.
+- Installing from the web page restarts the unit, which then downloads and
+  installs the update on its own screen (the web server and the secure
+  download do not fit in memory together).
 
 1.0.2
 -----
