@@ -609,7 +609,11 @@ static void updateForget() {                                      // hold-left: 
 
 static void updateTick() {
   if (upApMode) upDns.processNextRequest();
+  uint32_t hc0 = millis();
   upServer.handleClient();
+  if (millis() - hc0 > 300)                                       // the web server held up the main loop (the LEDs freeze while it does)
+    Serial.printf("WebServer: a request took %u ms (%s %s), free memory %u KB, largest block %u KB\n", (unsigned)(millis() - hc0),
+                  upServer.method() == HTTP_POST ? "POST" : "GET", upServer.uri().c_str(), (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
   uint32_t now = millis();
   if (upForgetAt && (int32_t)(now - upForgetAt) >= 0) { upForgetAt = 0; updateForget(); now = millis(); }
   if (upJoinPending && (int32_t)(now - upJoinAt) >= 0) {
