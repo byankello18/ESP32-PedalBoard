@@ -1,0 +1,410 @@
+// pedal_github.h - firmware updates straight from GitHub (no file to upload).
+//
+// Two ways in, both using the same code:
+//   * Settings -> CHECK FOR UPDATES on the unit: joins the saved WiFi network, asks GitHub for the newest firmware on
+//     the chosen channel, shows current -> new, and installs after you hold both buttons for 3 seconds.
+//   * The Firmware tab of the WIFI MODE web page: Check for updates / Install.
+//
+// Channels: STABLE = the newest normal GitHub release (published from the main branch);
+//           DEV    = the rolling pre-release tagged "dev" (published from the dev branch).
+// Versions are compared as text first, so switching channels can offer the "same" number: 1.1.0-dev.12 -> 1.1.0.
+//
+// Security: the connection is HTTPS and the server's certificate is checked against the certificate bundle built into
+// the ESP32 core (this needs the correct time, so the unit fetches it from an NTP server first). The download is
+// also checked for the exact size GitHub announced and, when GitHub provides one, its SHA-256, before the new firmware
+// is switched on. If anything is wrong the current firmware simply keeps running.
+#include <NetworkClientSecure.h>
+#include <HTTPClient.h>
+#include <time.h>
+#include <mbedtls/sha256.h>
+
+#define GH_REPO          "byankello18/ESP32-PedalBoard"
+#define GH_ASSET_PREFIX  "ESP_Pedalboard_"
+#define GH_MAX_JSON      32768
+#define GH_NET_TIMEOUT   15                    // seconds for the secure handshake and for reads
+
+enum { GH_CH_STABLE = 0, GH_CH_DEV = 1 };
+
+struct GhInfo {
+  char     ver[28];                            // e.g. "1.1.0" or "1.1.0-dev.12"
+  char     url[300];                           // where the .bin can be downloaded
+  uint32_t size;                               // bytes
+  char     sha[65];                            // hex SHA-256, "" when GitHub did not give one
+};
+
+static uint8_t ghChannel() { return fwChanSel == GH_CH_DEV ? GH_CH_DEV : GH_CH_STABLE; }
+static void    ghSetChannel(uint8_t c) { fwChanSel = (c == GH_CH_DEV) ? GH_CH_DEV : GH_CH_STABLE; prefs.putUChar("fwchan", fwChanSel); }
+static const char *ghChannelName(uint8_t c) { return c == GH_CH_DEV ? "DEV" : "STABLE"; }
+
+// ---- version comparison
+static bool ghParseVer(const char *s, int &a, int &b, int &c, int &dev) {
+  a = b = c = 0; dev = -1;
+  if (sscanf(s, "%d.%d.%d", &a, &b, &c) != 3) return false;
+  const char *d = strstr(s, "-dev.");
+  if (d) dev = atoi(d + 5);
+  return true;
+}
+
+// How does "nw" relate to "cur"? Different text but the same number (dev <-> stable) is a SWITCH.
+static uint8_t ghKind(const char *cur, const char *nw) {
+  if (!strcmp(cur, nw)) return GK_SAME;
+  int a1, b1, c1, d1, a2, b2, c2, d2;
+  if (!ghParseVer(cur, a1, b1, c1, d1) || !ghParseVer(nw, a2, b2, c2, d2)) return GK_SWITCH;
+  int cmp = (a2 != a1) ? a2 - a1 : (b2 != b1) ? b2 - b1 : c2 - c1;
+  if (cmp > 0) return GK_UPDATE;
+  if (cmp < 0) return GK_DOWNGRADE;
+  if (d1 >= 0 && d2 >= 0) return d2 > d1 ? GK_UPDATE : GK_DOWNGRADE;
+  return GK_SWITCH;
+}
+
+// ---- time (the certificate check needs it) and the secure connection
+static bool ghTimeSync(char *err, size_t en) {
+  if (time(nullptr) > 1700000000) return true;
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+  uint32_t t0 = millis();
+  while (time(nullptr) < 1700000000) {
+    if (millis() - t0 > 12000) { snprintf(err, en, "COULDN'T GET THE TIME (NTP)"); return false; }
+    delay(100);
+  }
+  return true;
+}
+
+static void ghOpen(NetworkClientSecure &cl, HTTPClient &http, const char *url, bool json) {
+  cl.useBuiltinCACertBundle();
+  cl.setHandshakeTimeout(GH_NET_TIMEOUT);
+  http.setUserAgent("Yankello-Pedalboard/" FW_VERSION);
+  http.setConnectTimeout(GH_NET_TIMEOUT * 1000);
+  http.setTimeout(GH_NET_TIMEOUT * 1000);
+  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);        // release files are served from a different host
+  http.begin(cl, url);
+  if (json) http.addHeader("Accept", "application/vnd.github+json");
+}
+
+// ---- ask GitHub for the newest firmware on a channel
+static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {
+  memset(&out, 0, sizeof(out));
+  if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
+  if (!ghTimeSync(err, en)) return false;
+  char url[120];
+  snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/%s", GH_REPO, ch == GH_CH_DEV ? "tags/dev" : "latest");
+  NetworkClientSecure cl;
+  HTTPClient http;
+  ghOpen(cl, http, url, true);
+  int code = http.GET();
+  if (code == 404) { http.end(); snprintf(err, en, ch == GH_CH_DEV ? "NO DEV BUILD PUBLISHED YET" : "NO RELEASE PUBLISHED YET"); return false; }
+  if (code != 200) {
+    http.end();
+    if (code < 0) snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code);
+    else          snprintf(err, en, "GITHUB ANSWERED %d", code);
+    return false;
+  }
+  int sz = http.getSize();
+  if (sz > GH_MAX_JSON) { http.end(); snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
+  String js = http.getString();
+  http.end();
+  if (js.length() > GH_MAX_JSON) { snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
+
+  // First asset named ESP_Pedalboard_<version>.bin. Its "size" and "digest" come before its browser_download_url.
+  int n = js.indexOf("\"name\":\"" GH_ASSET_PREFIX);
+  if (n < 0) { snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE"); return false; }
+  int nameStart = n + 8, nameEnd = js.indexOf('"', nameStart);
+  int u = js.indexOf("\"browser_download_url\":\"", n);
+  if (nameEnd < 0 || u < 0) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
+  u += 24;
+  int ue = js.indexOf('"', u);
+  if (ue < 0) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }
+  String name = js.substring(nameStart, nameEnd);
+  if (!name.endsWith(".bin")) { snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE"); return false; }
+  String ver = name.substring(strlen(GH_ASSET_PREFIX), name.length() - 4);
+  String link = js.substring(u, ue);
+  if (!ver.length() || ver.length() >= sizeof(out.ver) || link.length() >= sizeof(out.url) || !link.startsWith("https://")) {
+    snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false;
+  }
+  strcpy(out.ver, ver.c_str());
+  strcpy(out.url, link.c_str());
+  int s = js.indexOf("\"size\":", n);
+  if (s >= 0 && s < u) out.size = (uint32_t)js.substring(s + 7, s + 7 + 10).toInt();
+  int d = js.indexOf("\"digest\":\"sha256:", n);
+  if (d >= 0 && d < u) {
+    String h = js.substring(d + 17, d + 17 + 64);
+    if (h.length() == 64) strcpy(out.sha, h.c_str());
+  }
+  if (out.size < 100000 || out.size > 1900000) { snprintf(err, en, "UNEXPECTED FILE SIZE FROM GITHUB"); return false; }
+  return true;
+}
+
+// ---- download and install. 'tick' is called often (keeps the screen / web page alive); 'prog' gets bytes so far.
+static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t done, uint32_t total), char *err, size_t en) {
+  if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
+  if (!ghTimeSync(err, en)) return false;
+  NetworkClientSecure cl;
+  HTTPClient http;
+  ghOpen(cl, http, gi.url, false);
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    if (code < 0) snprintf(err, en, "SECURE CONNECTION FAILED (%d)", code);
+    else          snprintf(err, en, "DOWNLOAD REFUSED (%d)", code);
+    return false;
+  }
+  int len = http.getSize();
+  if (len > 0 && (uint32_t)len != gi.size) { http.end(); snprintf(err, en, "FILE SIZE DOES NOT MATCH THE RELEASE"); return false; }
+  if (!Update.begin(gi.size)) { http.end(); snprintf(err, en, "NOT ENOUGH SPACE FOR UPDATE"); return false; }
+
+  uint8_t *buf = (uint8_t *)malloc(2048);
+  if (!buf) { Update.abort(); http.end(); snprintf(err, en, "OUT OF MEMORY"); return false; }
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+
+  NetworkClient *st = http.getStreamPtr();
+  uint32_t done = 0, lastData = millis();
+  bool ok = true;
+  const char *why = "";
+  while (done < gi.size) {
+    if (tick) tick();
+    int avail = st->available();
+    if (avail <= 0) {
+      if (!st->connected()) { ok = false; why = "CONNECTION LOST DURING DOWNLOAD"; break; }
+      if (millis() - lastData > (uint32_t)GH_NET_TIMEOUT * 1000) { ok = false; why = "DOWNLOAD STALLED"; break; }
+      delay(2);
+      continue;
+    }
+    size_t want = (size_t)avail < 2048 ? (size_t)avail : 2048;
+    if (want > gi.size - done) want = gi.size - done;
+    int r = st->readBytes(buf, want);
+    if (r <= 0) continue;
+    lastData = millis();
+    if (Update.write(buf, r) != (size_t)r) { ok = false; why = "WRITE FAILED"; break; }
+    mbedtls_sha256_update(&sha, buf, r);
+    done += r;
+    if (prog) prog(done, gi.size);
+  }
+  uint8_t dig[32];
+  mbedtls_sha256_finish(&sha, dig);
+  mbedtls_sha256_free(&sha);
+  free(buf);
+  http.end();
+
+  if (ok && done != gi.size) { ok = false; why = "DOWNLOAD INCOMPLETE"; }
+  if (ok && gi.sha[0]) {                                          // checksum, when GitHub gave one: compared before the new firmware is switched on
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", dig[i]);
+    if (strcasecmp(hex, gi.sha) != 0) { ok = false; why = "CHECKSUM DOES NOT MATCH"; }
+  }
+  if (!ok) { Update.abort(); snprintf(err, en, "%s", why); return false; }
+  if (!Update.end(true)) { snprintf(err, en, "NOT A VALID FIRMWARE FILE"); return false; }
+  return true;
+}
+
+// ================================================================ on the unit: Settings -> CHECK FOR UPDATES
+#define FW_JOIN_TIMEOUT 20000
+
+static GhInfo   fwInfo;
+static uint32_t fwJoinStart = 0, fwRestartAt = 0, fwHoldStart = 0, fwSingleStart = 0, fwLastBump = 0;
+static bool     fwArmed = false;
+static uint8_t  fwBtnPrev = 0;
+
+void setBtns(const char *l0, uint8_t c0, bool e0, const char *l1, uint8_t c1, bool e1);   // main sketch
+
+static const char *fwKindWord(uint8_t k) { return k == GK_UPDATE ? "UPDATE" : (k == GK_DOWNGRADE ? "DOWNGRADE" : "SWITCH"); }
+
+void fwLabels() {
+  switch (fwUi.state) {
+    case FW_JOIN:    setBtns("CANCEL", BC_RED, true, nullptr, BC_NONE, false); break;
+    case FW_SAME:
+    case FW_ERR:     setBtns("BACK", BC_BLUE, true, nullptr, BC_NONE, false); break;
+    case FW_AVAIL:   setBtns("CANCEL", BC_RED, true, fwKindWord(fwUi.kind), BC_GREEN, true); break;
+    case FW_CONFIRM: setBtns("HOLD", BC_GREEN, true, "HOLD", BC_GREEN, true); break;
+    default:         setBtns(nullptr, BC_NONE, false, nullptr, BC_NONE, false); break;   // working: no buttons
+  }
+}
+
+static void fwSet(uint8_t st) { fwUi.state = st; fwLabels(); ui.version = ui.version + 1; }
+static void fwFail(const char *m) {
+  strncpy(fwUi.msg, m, sizeof(fwUi.msg) - 1); fwUi.msg[sizeof(fwUi.msg) - 1] = 0;
+  WiFi.disconnect(true);
+  fwSet(FW_ERR);
+}
+
+static void fwBegin() {
+  memset(&fwUi, 0, sizeof(fwUi));
+  fwUi.chan = ghChannel();
+  strncpy(fwUi.cur, FW_VERSION, sizeof(fwUi.cur) - 1);
+  fwHoldStart = fwSingleStart = 0; fwArmed = false; fwRestartAt = 0;
+  static bool evt = false;
+  if (!evt) { evt = true; WiFi.onEvent(upWifiEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED); }
+  char ss[34] = "", pw[66] = "";
+  prefs.getString("wssid", ss, sizeof(ss));
+  prefs.getString("wpass", pw, sizeof(pw));
+  if (!ss[0]) { fwFail("NO WIFI SAVED - SET IT UP IN WIFI MODE"); return; }
+  strncpy(fwUi.ssid, ss, sizeof(fwUi.ssid) - 1);
+  WiFi.mode(WIFI_OFF);
+  delay(100);
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("pedalboard");
+  upReason = 0; upShown = 0;
+  WiFi.begin(ss, pw);
+  fwJoinStart = millis();
+  fwSet(FW_JOIN);
+}
+
+static void fwExit() {                                            // back to the Settings menu, WiFi off
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  uiGo(UI_SETTINGS, 9);
+}
+
+static void fwProgress(uint32_t done, uint32_t total) {
+  fwUi.kb = done / 1024; fwUi.totalKb = (total + 1023) / 1024;
+  if (millis() - fwLastBump > 250) { fwLastBump = millis(); ui.version = ui.version + 1; }
+}
+
+void renderLeds();                                                // main sketch: keeps the LED breathing during the download
+static void fwKeepAlive() { renderLeds(); }
+
+// The slow steps: join, check, download. Each one blocks, the display task keeps drawing.
+static void fwWork() {
+  if (fwUi.state == FW_JOIN) {
+    if (WiFi.status() == WL_CONNECTED) {
+      fwSet(FW_CHECK);
+      char err[48] = "";
+      if (!ghFetch(fwUi.chan, fwInfo, err, sizeof(err))) { fwFail(err); return; }
+      strncpy(fwUi.nw, fwInfo.ver, sizeof(fwUi.nw) - 1);
+      fwUi.kind = ghKind(fwUi.cur, fwInfo.ver);
+      Serial.printf("GitHub %s: running %s, newest %s (kind %d)\n", ghChannelName(fwUi.chan), fwUi.cur, fwInfo.ver, fwUi.kind);
+      fwSet(fwUi.kind == GK_SAME ? FW_SAME : FW_AVAIL);
+    } else if (millis() - fwJoinStart > FW_JOIN_TIMEOUT) {
+      const char *t = upReasonText(upReason);
+      char m[48];
+      snprintf(m, sizeof(m), "COULDN'T JOIN%s%s", t[0] ? " - " : "", t);
+      fwFail(m);
+    } else if (upReason != upShown) {
+      upShown = upReason;
+      const char *t = upReasonText(upShown);
+      if (t[0]) { strncpy(fwUi.msg, t, sizeof(fwUi.msg) - 1); ui.version = ui.version + 1; }
+    }
+  } else if (fwUi.state == FW_DOWNLOAD) {
+    char err[48] = "";
+    fwUi.kb = 0; fwUi.totalKb = (fwInfo.size + 1023) / 1024;
+    if (ghInstall(fwInfo, fwKeepAlive, fwProgress, err, sizeof(err))) {
+      fwRestartAt = millis() + 1800;
+      fwSet(FW_DONE);
+    } else {
+      char m[48];
+      snprintf(m, sizeof(m), "%s", err);
+      fwFail(m);
+    }
+  }
+}
+
+// Called from loop() while the unit is in this mode. a = left button down, b = right button down, pa/pb = press events.
+static void fwStep(bool a, bool b, bool pa, bool pb) {
+  uint32_t now = millis();
+  if (fwRestartAt && (int32_t)(now - fwRestartAt) >= 0) ESP.restart();
+  switch (fwUi.state) {
+    case FW_JOIN:
+      if (pa) { fwExit(); return; }
+      fwWork();
+      break;
+    case FW_SAME:
+    case FW_ERR:
+      if (pa || pb) fwExit();
+      break;
+    case FW_AVAIL:
+      if (pa) fwExit();
+      else if (pb) { fwArmed = false; fwHoldStart = fwSingleStart = 0; fwUi.hold = 0; fwSet(FW_CONFIRM); }
+      break;
+    case FW_CONFIRM: {
+      if (!fwArmed) { if (!a && !b) fwArmed = true; break; }       // wait until the press that got us here is released
+      if (a && b) {
+        fwSingleStart = 0;
+        if (!fwHoldStart) fwHoldStart = now;
+        uint32_t held = now - fwHoldStart;
+        uint8_t pct = held >= 3000 ? 100 : (uint8_t)(held / 30);
+        if (pct != fwUi.hold) { fwUi.hold = pct; ui.version = ui.version + 1; }
+        if (held >= 3000) { fwSet(FW_DOWNLOAD); }
+      } else if (fwHoldStart) {                                    // one was let go before 3 seconds: cancelled
+        fwExit();
+      } else if (a || b) {                                         // a single button on its own cancels (after a moment, so two can arrive together)
+        if (!fwSingleStart) fwSingleStart = now;
+        else if (now - fwSingleStart > 400) fwExit();
+      } else fwSingleStart = 0;
+      break;
+    }
+    case FW_DOWNLOAD:
+      fwWork();
+      break;
+    default: break;
+  }
+}
+
+// ================================================================ on the web page (WIFI MODE)
+static bool    ghWebPending = false;
+static uint8_t ghWebState = 0;                                    // 0 idle, 1 installing, 2 done, 3 failed
+static char    ghWebErr[48] = "";
+static GhInfo  ghWebInfo;
+
+static void ghWebKeepAlive() { upServer.handleClient(); }
+static void ghWebProgress(uint32_t done, uint32_t total) {
+  upUi.kb = done / 1024; upUi.totalKb = (total + 1023) / 1024;
+  if (millis() - upLastBump > 250) { upLastBump = millis(); upBump(); }
+}
+
+static void ghWebCheck() {                                        // GET /api/fwcheck
+  char err[48] = "";
+  String o;
+  if (upApMode || WiFi.status() != WL_CONNECTED) {
+    snprintf(err, sizeof(err), "JOIN YOUR HOME NETWORK FIRST (NETWORK TAB)");
+  } else {
+    uint8_t ch = ghChannel();
+    if (ghFetch(ch, ghWebInfo, err, sizeof(err))) {
+      uint8_t k = ghKind(FW_VERSION, ghWebInfo.ver);
+      char tmp[160];
+      snprintf(tmp, sizeof(tmp), "{\"ok\":1,\"ch\":%d,\"cur\":\"%s\",\"nw\":\"%s\",\"kind\":%d,\"kb\":%lu}", ch, FW_VERSION, ghWebInfo.ver, k, (unsigned long)((ghWebInfo.size + 1023) / 1024));
+      upServer.send(200, "application/json", tmp);
+      return;
+    }
+  }
+  o = "{\"ok\":0,\"err\":\"";
+  for (const char *p = err; *p; p++) { if (*p == '"' || *p == '\\') o += '\\'; o += *p; }
+  o += "\"}";
+  upServer.send(200, "application/json", o);
+}
+
+static void ghWebInstall() {                                      // POST /api/fwinstall (installs what the last check found)
+  if (!ghWebInfo.url[0] || ghWebState == 1) { upServer.send(400, "text/plain", "Check for updates first."); return; }
+  ghWebPending = true; ghWebState = 1; ghWebErr[0] = 0;
+  upServer.send(200, "text/plain", "OK");
+}
+
+static void ghWebStatus() {                                       // GET /api/fwstatus
+  char tmp[160];
+  snprintf(tmp, sizeof(tmp), "{\"st\":%d,\"kb\":%lu,\"tot\":%lu,\"err\":\"%s\"}", ghWebState, (unsigned long)upUi.kb, (unsigned long)upUi.totalKb, ghWebErr);
+  upServer.send(200, "application/json", tmp);
+}
+
+static void ghWebChannel() {                                      // POST /api/fwchan
+  ghSetChannel(upServer.arg("c").toInt() == 1 ? GH_CH_DEV : GH_CH_STABLE);
+  ghWebInfo.url[0] = 0;                                           // the last check was for the other channel
+  upServer.send(200, "text/plain", "OK");
+}
+
+static void ghWebTick() {                                         // called from updateTick()
+  if (!ghWebPending) return;
+  ghWebPending = false;
+  upUi.dl = 1; upUi.kb = 0; upUi.totalKb = (ghWebInfo.size + 1023) / 1024;
+  upSet(UP_UPLOADING);
+  char err[48] = "";
+  if (ghInstall(ghWebInfo, ghWebKeepAlive, ghWebProgress, err, sizeof(err))) {
+    ghWebState = 2;
+    upMsg(""); upUi.dl = 0;
+    upSet(UP_DONE);
+    upRestartAt = millis() + 2500;                                // long enough for the page to see "done"
+  } else {
+    ghWebState = 3;
+    snprintf(ghWebErr, sizeof(ghWebErr), "%s", err);
+    upUi.dl = 0;
+    upSet(upApMode ? UP_SETUP : UP_READY);                        // stay in WiFi mode so you can try again
+  }
+}

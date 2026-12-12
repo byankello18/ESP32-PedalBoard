@@ -1,5 +1,5 @@
 // pedal_update.h - "WIFI MODE": WiFi setup from your phone, then a web page for channel names, settings, assignments,
-// groups, the network and firmware upload.
+// groups, the network, firmware upload and updating straight from GitHub (see pedal_github.h).
 //
 // Entered on purpose from Settings -> WIFI MODE; the unit stops being a controller (no footswitches, MIDI or
 // animations) so nothing competes with WiFi. Both buttons leave it (the unit restarts).
@@ -20,6 +20,13 @@ void saveConfig();
 void saveNames();
 void applyBrightness();
 void cleanName(char *dst, const char *src);
+// Defined in pedal_github.h (included after this file).
+static uint8_t ghChannel();
+static void ghWebCheck();
+static void ghWebInstall();
+static void ghWebStatus();
+static void ghWebChannel();
+static void ghWebTick();
 
 #define UP_AP_NAME       "Pedalboard-Setup"
 #define UP_AP_PASS       "pedalboard"
@@ -229,6 +236,12 @@ static const char UP_APP[] = R"UPA(
 
 <div class=pn id=p-fw>
 <div class=card id=fwi></div>
+<h3 class=l style="margin-top:6px">Update from GitHub</h3>
+<p class=hint>The unit downloads the newest firmware itself. Stable is the released version, Dev is the test build. Needs your home network (Network tab).</p>
+<div id=fwc></div><br>
+<button class="pri w" onclick=gc()>Check for updates</button>
+<div id=gh style="margin-top:12px"></div>
+<h3 class=l style="margin-top:26px">Or upload a file</h3>
 <p class=hint>Before exporting, in Arduino IDE choose Tools &rarr; Partition Scheme &rarr; <b>Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)</b>. Then Sketch &rarr; Export Compiled Binary and pick the one ending in .ino.bin. Do not power off during the upload.</p>
 <input type=file id=f accept='.bin'><br><br>
 <button class="pri w" onclick=up()>Upload and restart</button>
@@ -289,7 +302,17 @@ h+='</select><label class=l>or type a name (hidden network)</label><input type=t
 h+='<p class=hint><label><input type=checkbox onclick="$(\'pw\').type=this.checked?\'text\':\'password\'"> Show password</label></p><button class="pri w" onclick=sn()>Save and connect</button>';
 if(s.saved)h+='<button class="dng w" style="margin-top:14px" onclick=fg()>Forget saved network</button>';
 $('net').innerHTML=h}
-function dFw(){$('fwi').innerHTML='Running <b style="color:#3ddc97">v'+E(S.ver)+'</b> &middot; '+S.fw+' KB of '+S.slot+' KB used'}
+function dFw(){$('fwi').innerHTML='Running <b style="color:#3ddc97">v'+E(S.ver)+'</b> &middot; '+S.fw+' KB of '+S.slot+' KB used';$('fwc').innerHTML=sg('chan',['Stable','Dev'],[0,1],S.chan)}
+function gc(){var g=$('gh');g.innerHTML='<p class=hint>Checking GitHub...</p>';fetch('/api/fwcheck').then(function(r){return r.json()}).then(function(j){
+if(!j.ok){g.innerHTML='<p class=hint style="color:#e0b341">'+E(j.err)+'</p>';return}
+if(j.kind==0){g.innerHTML='<div class=card>You are up to date: <b>v'+E(j.cur)+'</b></div>';return}
+var w=['','Update','Downgrade','Switch'][j.kind];
+g.innerHTML='<div class=card>Running <b>v'+E(j.cur)+'</b><br>Available on '+(j.ch?'Dev':'Stable')+': <b style="color:#3ddc97">v'+E(j.nw)+'</b> ('+j.kb+' KB)</div><button class="pri w" onclick=gi()>'+w+' to v'+E(j.nw)+'</button>'}).catch(function(){g.innerHTML='<p class=hint>Connection lost</p>'})}
+function gi(){if(!confirm('Install this firmware? The unit restarts when it is done. Do not power it off.'))return;post('/api/fwinstall',{}).then(function(t){if(t.indexOf('OK')!=0){msg(t,1);return}$('gh').innerHTML='<p class=hint id=gs>Downloading...</p><progress id=gp value=0 max=100></progress>';gl()}).catch(function(){msg('Connection lost',1)})}
+function gl(){fetch('/api/fwstatus').then(function(r){return r.json()}).then(function(j){
+if(j.st==1){if(j.tot)$('gp').value=100*j.kb/j.tot;$('gs').textContent='Downloading... '+j.kb+' of '+j.tot+' KB';setTimeout(gl,700)}
+else if(j.st==2){$('gs').textContent='Done. The unit is restarting into normal mode.';$('gp').value=100}
+else $('gh').innerHTML='<p class=hint style="color:#e0b341">Install failed: '+E(j.err)+'. The current firmware is unchanged.</p>'}).catch(function(){setTimeout(gl,1500)})}
 function draw(){$('vs').textContent='Pedalboard v'+S.ver;dCh();dCl();dSe();dAs();dGr();dNe();dFw()}
 function show(t){T=t;var p=document.querySelectorAll('.pn'),b=document.querySelectorAll('#tabs button'),i;
 for(i=0;i<p.length;i++)p[i].className='pn'+(p[i].id=='p-'+t?' on':'');
@@ -329,6 +352,7 @@ $('set').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('d
 $('set').onchange=function(e){if(e.target.getAttribute('data-k')=='midi'){W.se.midi=+e.target.value;bar('se')}};
 $('asn').onchange=function(e){W.as[+e.target.getAttribute('data-i')]=+e.target.value;bar('as')};
 $('grp').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-c'))return;W.gr[+p.getAttribute('data-g')]^=1<<+t.getAttribute('data-c');dGr()};
+$('fwc').onclick=function(e){var t=e.target;if(!t.hasAttribute('data-v'))return;var v=+t.getAttribute('data-v');post('/api/fwchan',{c:v}).then(function(){S.chan=v;dFw();$('gh').innerHTML=''}).catch(function(){msg('Connection lost',1)})};
 load().then(function(){var h=location.hash.slice(1);show(S.ap?'ne':(/^(ch|se|ne|fw)$/.test(h)?h:'ch'))}).catch(function(){msg('Could not load the unit state',1)});
 </script></div></body></html>
 )UPA";
@@ -373,7 +397,7 @@ static void upHandleState() {
   snprintf(tmp, sizeof(tmp), ",\"fw\":%u,\"slot\":%u", (unsigned)(ESP.getSketchSize() / 1024), (unsigned)(ESP.getFreeSketchSpace() / 1024)); o += tmp;
   snprintf(tmp, sizeof(tmp), ",\"mode\":%d,\"bright\":%d,\"nb\":%d", (int)cfg.mode, (int)brightLevel(cfg.brightness), (int)N_BRIGHT); o += tmp;
   snprintf(tmp, sizeof(tmp), ",\"on\":%d,\"ic\":%d,\"glow\":%d", (int)cfg.onColor, (int)cfg.idleColor, (int)(cfg.idleGlow & 3)); o += tmp;
-  snprintf(tmp, sizeof(tmp), ",\"midi\":%d,\"theme\":%d", (int)cfg.midiCh, (int)cfg.theme); o += tmp;
+  snprintf(tmp, sizeof(tmp), ",\"midi\":%d,\"theme\":%d,\"chan\":%d", (int)cfg.midiCh, (int)cfg.theme, (int)ghChannel()); o += tmp;
   o += ",\"pal\":[";
   for (int i = 0; i < N_PAL; i++) {
     snprintf(tmp, sizeof(tmp), "%s[\"%s\",\"%02X%02X%02X\"]", i ? "," : "", PAL_NAME[i], PAL_RGB[i][0], PAL_RGB[i][1], PAL_RGB[i][2]);
@@ -556,6 +580,10 @@ static void updateBegin() {
     upServer.on("/forget", HTTP_POST, upHandleForget);
     upServer.on("/exit", HTTP_POST, upHandleExit);
     upServer.on("/update", HTTP_POST, upHandleUpdateDone, upHandleUpload);
+    upServer.on("/api/fwcheck", ghWebCheck);
+    upServer.on("/api/fwinstall", HTTP_POST, ghWebInstall);
+    upServer.on("/api/fwstatus", ghWebStatus);
+    upServer.on("/api/fwchan", HTTP_POST, ghWebChannel);
     upServer.onNotFound(upHandleNotFound);
   }
   static bool evt = false;
@@ -624,5 +652,7 @@ static void updateTick() {
       }
     } else upLostSince = 0;
   }
+  ghWebTick();                                                    // an install asked for from the web page runs here
+  now = millis();
   if (upRestartAt && (int32_t)(now - upRestartAt) >= 0) ESP.restart();
 }

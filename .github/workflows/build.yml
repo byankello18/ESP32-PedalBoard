@@ -2,7 +2,7 @@ name: Build firmware
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -26,6 +26,13 @@ jobs:
           arduino-cli lib install "Adafruit NeoPixel" "GFX Library for Arduino"
           arduino-cli core list
           arduino-cli lib list
+
+      # Builds from the dev branch get "-dev.<build number>" added to the version, so the board can tell them apart.
+      - name: Stamp dev build version
+        if: github.ref == 'refs/heads/dev'
+        run: |
+          sed -i "s/#define FW_VERSION \"\([^\"]*\)\"/#define FW_VERSION \"\1-dev.${GITHUB_RUN_NUMBER}\"/" ESP_Pedalboard/ESP_Pedalboard.ino
+          grep -m1 '#define FW_VERSION' ESP_Pedalboard/ESP_Pedalboard.ino
 
       - name: Compile (ESP32 Dev Module, Minimal SPIFFS)
         run: |
@@ -62,3 +69,17 @@ jobs:
               --notes "Firmware ${VER}. See CHANGELOG.txt." \
               --target "${GITHUB_SHA}"
           fi
+
+      # The dev branch keeps ONE rolling pre-release (tag "dev"), replaced on every push. Pre-releases never count as the
+      # "latest" release, so the STABLE channel ignores it; the board's DEV channel reads exactly this release.
+      - name: Publish rolling dev pre-release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev --cleanup-tag --yes || true
+          gh release create dev "build/ESP_Pedalboard_${VER}.bin" \
+            --prerelease \
+            --target "${GITHUB_SHA}" \
+            --title "Dev build ${VER}" \
+            --notes "Rolling test build from the dev branch (${VER}). Replaced on every push to dev."

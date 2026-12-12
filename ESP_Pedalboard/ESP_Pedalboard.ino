@@ -19,7 +19,10 @@
 //           (needs LED COLORS = PER CHANNEL; saving a colour turns that on).
 //   Settings: footswitch mode (1 to 1 or custom), brightness (1-7), ON colour, IDLE colour, LED COLORS (uniform or per
 //           channel), IDLE glow (off/low/medium/high), MIDI channel, theme (DEFAULT, UFO, TUBE AMP, AURORA),
-//           WIFI MODE, FACTORY RESET (asks first; the saved WiFi network is kept).
+//           WIFI MODE, CHECK FOR UPDATES, FACTORY RESET (asks first; the saved WiFi network is kept).
+//   CHECK FOR UPDATES: the unit joins the saved WiFi network, asks GitHub for the newest firmware (STABLE or DEV channel,
+//           chosen on the web page) and shows current -> new. Left (red) = cancel, right (green) = install, then hold
+//           both buttons for 3 seconds to confirm (any single press cancels). See pedal_github.h.
 //   WIFI MODE: the unit joins your network and serves a web page (names for each channel, per-channel colours,
 //           all the settings, switch assignments, exclusion groups, backup/restore, network and firmware update).
 //
@@ -42,7 +45,7 @@
 //   MIDI in: GPIO33 (31250 baud)      Rack out: GPIO17 = TX2 (31250 baud, 24 chars, no newline)
 //   Display (ST7796): SCL=18 SDA=23 DC=21 CS=5 RST=22
 // Needs the "Adafruit NeoPixel" and "GFX Library for Arduino" libraries. NEEDS the 9V supply for the LEDs.
-// Sketch folder must contain: ESP_Pedalboard.ino, display.h, pedal_update.h, AgencyFB_Text.h, logo.h
+// Sketch folder must contain: ESP_Pedalboard.ino, display.h, pedal_update.h, pedal_github.h, AgencyFB_Text.h, logo.h
 // Arduino IDE: Tools -> Partition Scheme -> "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)" (needed for WiFi updates;
 // saved settings are kept). Saved in flash (Preferences "pedal"): "cfg" settings, "names", "chcol" channel colours, WiFi login.
 #include <Adafruit_NeoPixel.h>
@@ -50,7 +53,8 @@
 
 // Firmware version, shown on the menu, the SYSTEM page, the WiFi page and in the Serial Monitor at start-up.
 //   1.0.0 = production      1.0.0RCn = release candidate      0.X.0 = major changes      0.0.X = minor changes (before 1.0.0)
-#define FW_VERSION "1.0.2"
+//   Builds from the dev branch on GitHub get "-dev.<build number>" added to this (1.1.0-dev.12) by the build.
+#define FW_VERSION "1.1.0"
 
 // ---------------------------------------------------------------- Constants
 #define NUM_SW      24
@@ -141,8 +145,10 @@ struct Btn {
   uint32_t lastChg;
 };
 
-enum { UI_RUN = 0, UI_MENU, UI_ASSIGN, UI_GROUPS, UI_GROUP_EDIT, UI_SETTINGS, UI_UPDATE, UI_COLOR, UI_RESET };
+enum { UI_RUN = 0, UI_MENU, UI_ASSIGN, UI_GROUPS, UI_GROUP_EDIT, UI_SETTINGS, UI_UPDATE, UI_COLOR, UI_RESET, UI_FW };
 enum { UP_SETUP = 0, UP_JOINING, UP_READY, UP_UPLOADING, UP_DONE };      // WiFi mode states
+enum { GK_SAME = 0, GK_UPDATE, GK_DOWNGRADE, GK_SWITCH };       // how the version on GitHub relates to the running one
+enum { FW_JOIN = 0, FW_CHECK, FW_SAME, FW_AVAIL, FW_CONFIRM, FW_DOWNLOAD, FW_DONE, FW_ERR };   // CHECK FOR UPDATES states
 enum { BC_NONE = 0, BC_BLUE, BC_GREEN, BC_RED, BC_WHITE };       // button colours = purpose
 
 // What the WiFi mode screen shows (written by pedal_update.h, read by the display task).
@@ -153,6 +159,20 @@ struct UpdateUi {
   char              msg[44];             // error / hint line
   volatile uint32_t kb;                  // KB uploaded so far
   volatile uint32_t totalKb;             // KB expected in total (0 = unknown, then no percentage is shown)
+  volatile uint8_t  dl;                  // 1 = the transfer in progress is a GitHub download (screen says DOWNLOADING, not UPLOADING)
+};
+
+// What the CHECK FOR UPDATES screens show (written by pedal_github.h, read by the display task).
+struct FwUi {
+  volatile uint8_t  state;               // FW_*
+  volatile uint8_t  kind;                // GK_*: how the new version relates to the running one
+  uint8_t           chan;                // 0 STABLE, 1 DEV
+  char              ssid[34];            // network being joined
+  char              cur[28];             // running version
+  char              nw[28];              // version found on GitHub
+  char              msg[48];             // error / hint line
+  volatile uint32_t kb, totalKb;         // download progress
+  volatile uint8_t  hold;                // confirm screen: 0..100 % of the 3 second hold
 };
 
 // Written by the main loop, read by the display task.
@@ -224,6 +244,7 @@ bool     frameValid = false;
 
 UiState  ui;
 UpdateUi upUi;
+FwUi     fwUi;
 
 // Pedal name for each channel (set from the WiFi mode web page), shown on the CHAIN / PEDALS pages, the assign and group screens, and when a switch is pressed.
 #define NAME_LEN 12
@@ -234,6 +255,8 @@ struct MidiLog { char line[5][24]; int16_t lastPc; uint32_t count; } midiLog = {
 char lastSent[NUM_CH];             // what the rack last received
 uint32_t pageSaveAt = 0;           // page changes are written to flash a moment after the last press, not on every press
 uint32_t toastUntil = 0;
+
+uint8_t fwChanSel = 0;                                     // firmware update channel: 0 = STABLE, 1 = DEV (saved as "fwchan"; changed on the web page)
 
 // Per-channel LED colours: a separate blob so the main config is untouched. 255 = use the ON colour.
 uint8_t colMode = 0;                                       // 0 = one uniform ON colour, 1 = each channel has its own
@@ -253,6 +276,8 @@ uint8_t onColOf(uint8_t ch) { return (colMode && ch < NUM_CH && chCol[ch] < N_PA
 
 #include "display.h"      // needs cfg, Str, ui and the constants above
 #include "pedal_update.h"  // WiFi mode: web page + firmware update (needs prefs, ui, upUi)
+void uiGo(uint8_t mode, uint8_t cursor);
+#include "pedal_github.h"  // firmware updates from GitHub: CHECK FOR UPDATES on the unit and the web page's Firmware tab
 
 // ---------------------------------------------------------------- Config (flash)
 void saveConfig() { prefs.putBytes("cfg", &cfg, sizeof(cfg)); }
@@ -697,6 +722,25 @@ void renderLeds() {
     pushFrame(frame);
     return;
   }
+  if (ui.mode == UI_FW) {                            // CHECK FOR UPDATES: breathing like WiFi mode, colour = what is happening
+    float br = 0.30f + 0.70f * (0.5f + 0.5f * sinf(millis() / 1000.0f * (fwUi.state == FW_DOWNLOAD ? 6.0f : 2.0f)));
+    uint8_t lvl = (uint8_t)(cfg.brightness * br);
+    uint32_t c;
+    switch (fwUi.state) {
+      case FW_SAME:
+      case FW_AVAIL:    c = palCol(cfg.onColor, lvl); break;
+      case FW_CONFIRM:  c = mkCol(255, 120, 0, lvl); break;
+      case FW_DOWNLOAD: c = mkCol(255, 255, 255, lvl); break;
+      case FW_DONE:     c = mkCol(COL_GREEN, lvl); break;
+      case FW_ERR:      c = mkCol(COL_RED, lvl); break;
+      default:          c = mkCol(255, 120, 0, lvl); break;        // joining / checking = amber
+    }
+    for (uint8_t i = 0; i < NUM_SW; i++) frame[i] = c;
+    frame[NUM_SW + LED_BTN1] = btnColor(ui.col[0], ui.en[0], btn1.down);
+    frame[NUM_SW + LED_BTN2] = btnColor(ui.col[1], ui.en[1], btn2.down);
+    pushFrame(frame);
+    return;
+  }
   uint8_t onLv = cfg.brightness, idLv = idleLevel();
   uint32_t onCol = palCol(cfg.onColor, onLv);
   uint32_t idleCol = palCol(cfg.idleColor, idLv);
@@ -756,8 +800,9 @@ void uiLabels() {
     case UI_RUN:        setBtns("MENU", BC_WHITE, true, "MENU", BC_WHITE, true); break;     // either button opens the menu
     case UI_MENU:       setBtns("NEXT", BC_BLUE, true, "SELECT", BC_GREEN, !(ui.cursor <= 1 && cfg.mode == MODE_ONE_TO_ONE)); break;
     case UI_GROUPS:     setBtns("NEXT", BC_BLUE, true, ui.cursor == 6 ? "BACK" : "EDIT", BC_GREEN, true); break;
-    case UI_SETTINGS:   setBtns("NEXT", BC_BLUE, true, ui.cursor == 10 ? "BACK" : (ui.cursor == 8 ? "START" : (ui.cursor == 9 ? "RESET" : "CHANGE")), BC_GREEN, true); break;
+    case UI_SETTINGS:   setBtns("NEXT", BC_BLUE, true, ui.cursor == 11 ? "BACK" : (ui.cursor == 8 ? "START" : (ui.cursor == 9 ? "CHECK" : (ui.cursor == 10 ? "RESET" : "CHANGE"))), BC_GREEN, true); break;
     case UI_UPDATE:     setBtns("FORGET", BC_RED, true, nullptr, BC_NONE, false); break;
+    case UI_FW:         fwLabels(); break;
     case UI_ASSIGN:
       if (ui.step == 0) setBtns("BACK", BC_RED, true, nullptr, BC_NONE, false);
       else              setBtns("CANCEL", BC_RED, true, "SAVE", BC_GREEN, ui.unassign || ui.selCh >= 0);
@@ -827,13 +872,13 @@ void uiLeft() {                                  // left button (blue / red)
     case UI_RUN:       uiPage(-1); break;
     case UI_MENU:      do ui.cursor = (ui.cursor + 1) % 6; while (!menuRowOn(ui.cursor)); uiRefresh(); break;
     case UI_GROUPS:    ui.cursor = (ui.cursor + 1) % 7; uiRefresh(); break;
-    case UI_SETTINGS:  ui.cursor = (ui.cursor + 1) % 11; uiRefresh(); break;
+    case UI_SETTINGS:  ui.cursor = (ui.cursor + 1) % 12; uiRefresh(); break;
     case UI_ASSIGN:
       if (ui.step == 0) uiGo(UI_MENU, ui.unassign ? 1 : 0);
       else { ui.step = 0; ui.selSw = -1; ui.selCh = -1; uiRefresh(); }          // cancel this assignment
       break;
     case UI_GROUP_EDIT: uiGo(UI_GROUPS, ui.group); break;                        // cancel, nothing saved
-    case UI_RESET: uiGo(UI_SETTINGS, 9); break;                                    // cancel
+    case UI_RESET: uiGo(UI_SETTINGS, 10); break;                                   // cancel
     case UI_COLOR:
       if (ui.step == 0) uiGo(UI_MENU, 2);
       else { ui.pend = (ui.pend >= N_PAL) ? 0 : (ui.pend + 1 >= N_PAL ? 255 : ui.pend + 1); uiRefresh(); }   // next colour: default, then the palette
@@ -870,8 +915,9 @@ void uiRight() {                                 // right button (green)
       } else uiGo(UI_MENU, 3);
       break;
     case UI_SETTINGS:
-      if (ui.cursor == 10) uiGo(UI_MENU, 4);
-      else if (ui.cursor == 9) uiGo(UI_RESET, 0);                              // FACTORY RESET: asks first
+      if (ui.cursor == 11) uiGo(UI_MENU, 4);
+      else if (ui.cursor == 10) uiGo(UI_RESET, 0);                             // FACTORY RESET: asks first
+      else if (ui.cursor == 9) { uiGo(UI_FW, 0); fwBegin(); }                  // CHECK FOR UPDATES: joins WiFi, asks GitHub (pedal_github.h)
       else if (ui.cursor == 8) { uiGo(UI_UPDATE, 0); updateBegin(); }          // WIFI MODE: leaves normal operation until you exit (restart)
       else changeSetting(ui.cursor);
       uiLabels();
@@ -1066,6 +1112,7 @@ void setup() {
   loadConfig();
   loadNames();
   loadColors();
+  fwChanSel = (prefs.getUChar("fwchan", 0) == 1) ? 1 : 0;
   ui.nameCh = -1;
   if (!allocWork()) Serial.println("ERROR: not enough memory for the display buffer");
 
@@ -1112,8 +1159,18 @@ void updateModeLoop() {
   renderLeds();
 }
 
+// CHECK FOR UPDATES: like WiFi mode the unit stops being a controller until it is done (MIDI is ignored, the rack keeps its state).
+void fwModeLoop() {
+  updateBtn(btn1);
+  updateBtn(btn2);
+  while (Serial1.available() > 0) Serial1.read();
+  fwStep(btn1.down, btn2.down, btn1.pressEv, btn2.pressEv);
+  renderLeds();
+}
+
 void loop() {
   if (ui.mode == UI_UPDATE) { updateModeLoop(); return; }
+  if (ui.mode == UI_FW) { fwModeLoop(); return; }
   updateInput();
   pollMidi();
   pollSerialCommands();

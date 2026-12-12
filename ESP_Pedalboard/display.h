@@ -574,8 +574,8 @@ void listGroups() {
 }
 
 void listSettings() {
-  static char t[11][28], v[11][24];
-  static uint16_t sw[11];
+  static char t[12][28], v[12][24];
+  static uint16_t sw[12];
   memset(sw, 0, sizeof(sw));
   strcpy(t[0], "FOOTSWITCH MODE"); strcpy(v[0], cfg.mode == MODE_ONE_TO_ONE ? "1 TO 1" : "CUSTOM");
   strcpy(t[1], "BRIGHTNESS");      snprintf(v[1], 24, "%d", brightLevel(cfg.brightness));
@@ -588,9 +588,10 @@ void listSettings() {
   strcpy(t[6], "MIDI CHANNEL");    if (cfg.midiCh) snprintf(v[6], 24, "%d", cfg.midiCh); else strcpy(v[6], "ANY");
   strcpy(t[7], "THEME");           strcpy(v[7], THEME_NAME[cfg.theme]);
   strcpy(t[8], "WIFI MODE");       strcpy(v[8], "START");
-  strcpy(t[9], "FACTORY RESET");   v[9][0] = 0;
-  strcpy(t[10], "BACK");           v[10][0] = 0;
-  drawList("SETTINGS", 11, t, v, ui.cursor, sw);
+  strcpy(t[9], "CHECK FOR UPDATES"); strcpy(v[9], fwChanSel == 1 ? "DEV" : "STABLE");
+  strcpy(t[10], "FACTORY RESET");  v[10][0] = 0;
+  strcpy(t[11], "BACK");           v[11][0] = 0;
+  drawList("SETTINGS", 12, t, v, ui.cursor, sw);
 }
 
 // ---- assign / unassign
@@ -780,7 +781,8 @@ void drawUpdate() {
       uint32_t kb = upUi.kb, tot = upUi.totalKb;
       int pct = tot ? (int)((uint64_t)kb * 100 / tot) : 0;
       if (pct > 100) pct = 100;
-      if (tot) snprintf(buf, sizeof(buf), "UPLOADING  %d%%", pct); else snprintf(buf, sizeof(buf), "UPLOADING");
+      const char *verb = upUi.dl ? "DOWNLOADING" : "UPLOADING";
+      if (tot) snprintf(buf, sizeof(buf), "%s  %d%%", verb, pct); else snprintf(buf, sizeof(buf), "%s", verb);
       upRow(0, nullptr, buf, F_LG, K_ACC);
       bandBegin(480, 54, K_BG);                                 // progress bar (only when the total is known) and the KB count
       if (tot) {
@@ -805,6 +807,94 @@ void drawUpdate() {
   drawFooter("Hold to forget", "Both to exit");
 }
 
+// ---- CHECK FOR UPDATES (join WiFi, ask GitHub, show current -> new, hold both buttons to install)
+static void fwBar(int r, int pct, const char *txt) {            // a progress bar row with a caption under it
+  bandBegin(480, 54, K_BG);
+  roundFill(20, 8, 440, 16, 6, K_CELL);
+  int w = (int)((long)440 * pct / 100);
+  if (w > 0) roundFill(20, 8, w < 12 ? 12 : w, 16, 6, K_ACC);
+  if (txt && txt[0]) textDraw(20, 48, txt, F_SM, K_TXT);
+  bandEnd(0, BODY_Y + r * 54);
+}
+
+void drawFw() {
+  drawHeader("UPDATES", "v" FW_VERSION);
+  char buf[64], ver[40];
+  const char *chn = fwUi.chan == 1 ? "DEV" : "STABLE";
+  switch (fwUi.state) {
+    case FW_JOIN:
+      upRow(0, nullptr, "CONNECTING", F_LG, K_ACC);
+      upRow(1, "NETWORK", fwUi.ssid, F_MD, K_TXT);
+      upRow(2, fwUi.msg[0] ? fwUi.msg : "PLEASE WAIT...", nullptr, F_SM, K_DIM, fwUi.msg[0] ? K_AMBER : K_DIM);
+      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+    case FW_CHECK:
+      upRow(0, nullptr, "CHECKING GITHUB", F_LG, K_ACC);
+      upRow(1, "CHANNEL", chn, F_MD, K_TXT);
+      snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
+      upRow(2, "RUNNING", ver, F_MD, K_TXT);
+      upRow(3, "PLEASE WAIT...", nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+    case FW_SAME:
+      upRow(0, nullptr, "UP TO DATE", F_LG, K_ACC);
+      snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
+      upRow(1, "RUNNING", ver, F_MD, K_TXT);
+      upRow(2, "CHANNEL", chn, F_MD, K_TXT);
+      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      drawFooter("Nothing newer", "on GitHub");
+      break;
+    case FW_AVAIL: {
+      const char *head = fwUi.kind == GK_UPDATE ? "UPDATE AVAILABLE" : (fwUi.kind == GK_DOWNGRADE ? "OLDER VERSION" : "OTHER VERSION");
+      upRow(0, nullptr, head, F_LG, fwUi.kind == GK_UPDATE ? K_ACC : K_AMBER);
+      snprintf(ver, sizeof(ver), "v%s", fwUi.cur);
+      upRow(1, "CURRENT", ver, F_MD, K_TXT);
+      snprintf(ver, sizeof(ver), "v%s", fwUi.nw);
+      upRow(2, "ON GITHUB", ver, F_MD, K_ACC);
+      snprintf(buf, sizeof(buf), "CHANNEL: %s", chn);
+      upRow(3, buf, nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+    }
+    case FW_CONFIRM:
+      upRow(0, nullptr, "HOLD BOTH BUTTONS", F_LG, K_AMBER);
+      snprintf(buf, sizeof(buf), "FOR 3 SECONDS TO INSTALL v%s", fwUi.nw);
+      upRow(1, buf, nullptr, F_SM, K_ITEM, K_ITEM);
+      fwBar(2, fwUi.hold, nullptr);
+      upRow(3, "ANY SINGLE PRESS CANCELS", nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+    case FW_DOWNLOAD: {
+      uint32_t kb = fwUi.kb, tot = fwUi.totalKb;
+      int pct = tot ? (int)((uint64_t)kb * 100 / tot) : 0;
+      if (pct > 100) pct = 100;
+      snprintf(buf, sizeof(buf), "DOWNLOADING  %d%%", pct);
+      upRow(0, nullptr, buf, F_LG, K_ACC);
+      snprintf(buf, sizeof(buf), "%lu OF %lu KB", (unsigned long)kb, (unsigned long)tot);
+      fwBar(1, pct, buf);
+      upRow(2, nullptr, nullptr, F_SM, K_DIM);
+      upRow(3, "DO NOT POWER OFF", nullptr, F_SM, K_AMBER, K_AMBER);
+      drawFooter(nullptr, nullptr);
+      break;
+    }
+    case FW_DONE:
+      upRow(0, nullptr, "UPDATED", F_LG, K_ACC);
+      upRow(1, "RESTARTING...", nullptr, F_SM, K_DIM);
+      upRow(2, nullptr, nullptr, F_SM, K_DIM);
+      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+    default:                                                    // FW_ERR
+      upRow(0, nullptr, "COULDN'T UPDATE", F_LG, K_AMBER);
+      upRow(1, fwUi.msg, nullptr, F_SM, K_ITEM, K_ITEM);
+      upRow(2, "NOTHING WAS CHANGED", nullptr, F_SM, K_DIM);
+      upRow(3, nullptr, nullptr, F_SM, K_DIM);
+      drawFooter(nullptr, nullptr);
+      break;
+  }
+}
+
 void drawScreen(uint8_t m) {
   switch (m) {
     case UI_MENU:       listMenu(); break;
@@ -813,6 +903,7 @@ void drawScreen(uint8_t m) {
     case UI_GROUP_EDIT: drawGroupEdit(); break;
     case UI_SETTINGS:   listSettings(); break;
     case UI_UPDATE:     drawUpdate(); break;
+    case UI_FW:         drawFw(); break;
     case UI_COLOR:      drawColorScreen(); break;
     case UI_RESET:      drawResetScreen(); break;
   }
