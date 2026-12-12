@@ -1,0 +1,14 @@
+ESP Pedalboard (Yankello Effects) - Changelog
+==============================================
+
+1.0.0
+-----
+- First stable release.
+- Factory reset (Settings menu, or "x" over serial). WiFi login is kept.
+- Backup and restore of settings, names, assignments, groups and colors
+  from the web page (restore accepts backups from earlier versions).
+- Default theme is now the factory theme (factory reset no longer switches
+  to UFO).
+- Page dots are hidden on the animation page of the run screen.
+- "WiFi" spelling fixed on the update page.
+- Comment and code cleanup pass.
