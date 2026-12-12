@@ -369,18 +369,7 @@ static void upHandleNotFound() {                                  // captive por
   else upServer.send(404, "text/plain", "Not found");
 }
 
-// A JSON reply sent in small pieces: building it as one String needs a free block of several KB (twice, since send() copies it), and a busy heap may not have one.
-struct UpOut {
-  char   b[256];
-  size_t n = 0;
-  void flush() { if (n) { upServer.sendContent(b, n); n = 0; } }
-  UpOut &operator+=(char c) { if (n >= sizeof(b)) flush(); b[n++] = c; return *this; }
-  UpOut &operator+=(const char *s) { while (*s) *this += *s++; return *this; }
-  void begin() { upServer.sendHeader("Cache-Control", "no-store"); upServer.setContentLength(CONTENT_LENGTH_UNKNOWN); upServer.send(200, "application/json", ""); }
-  void end() { flush(); upServer.sendContent(""); }
-};
-
-static void upJs(const char *s, UpOut &o) {                      // JSON string body: escape quotes and backslashes
+static void upJs(const char *s, String &o) {                      // JSON string body: escape quotes and backslashes
   for (; *s; s++) {
     unsigned char c = *s;
     if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
@@ -389,8 +378,8 @@ static void upJs(const char *s, UpOut &o) {                      // JSON string 
 }
 
 static void upHandleState() {
-  UpOut o;
-  o.begin();
+  String o;
+  o.reserve(3000);
   char tmp[40];
   char saved[34] = "";
   prefs.getString("wssid", saved, sizeof(saved));
@@ -426,14 +415,13 @@ static void upHandleState() {
   o += "],\"gr\":[";
   for (int g = 0; g < NUM_GROUPS; g++) { snprintf(tmp, sizeof(tmp), "%s%lu", g ? "," : "", (unsigned long)cfg.groups[g]); o += tmp; }
   o += "]}";
-  o.end();
+  upServer.sendHeader("Cache-Control", "no-store");
+  upServer.send(200, "application/json", o);
 }
 
 static void upHandleNets() {
   if (upServer.hasArg("scan")) upScan();
-  UpOut o;
-  o.begin();
-  o += "{\"n\":[";
+  String o = "{\"n\":[";
   for (int i = 0; i < upNetN; i++) {
     char tmp[24];
     if (i) o += ",";
@@ -442,7 +430,7 @@ static void upHandleNets() {
     o += tmp;
   }
   o += "]}";
-  o.end();
+  upServer.send(200, "application/json", o);
 }
 
 static void upDone() { upBump(); upServer.send(200, "text/plain", "OK"); }

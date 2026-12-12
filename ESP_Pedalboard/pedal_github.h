@@ -57,6 +57,13 @@ static uint8_t ghKind(const char *cur, const char *nw) {
   return GK_SWITCH;
 }
 
+// ---- waiting. The unit's own screens pass a function that keeps the LEDs pulsing, so a slow network doesn't look like a hang.
+static void (*ghIdle)() = nullptr;
+static void ghWait(uint32_t ms) {
+  uint32_t t0 = millis();
+  do { if (ghIdle) ghIdle(); delay(10); } while (millis() - t0 < ms);
+}
+
 // ---- time (the certificate check needs it) and the secure connection
 static bool ghTimeSync(char *err, size_t en) {
   if (time(nullptr) > 1700000000) return true;
@@ -64,7 +71,7 @@ static bool ghTimeSync(char *err, size_t en) {
   uint32_t t0 = millis();
   while (time(nullptr) < 1700000000) {
     if (millis() - t0 > 12000) { snprintf(err, en, "COULDN'T GET THE TIME (NTP)"); return false; }
-    delay(100);
+    ghWait(100);
   }
   return true;
 }
@@ -149,7 +156,7 @@ static int ghGet(NetworkClientSecure &cl, HTTPClient &http, const char *url, boo
     ghTlsDetail(cl);                                              // keep the reason (and a line in the Serial Monitor) from the first try
     http.end();
     cl.stop();
-    delay(1500);
+    ghWait(1500);
     ghOpen(cl, http, url, json);
     code = http.GET();
     Serial.printf("GitHub: second try: %d\n", code);
@@ -207,7 +214,7 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
 static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {   // one retry if the answer came back without the file (cut off, or not up to date yet)
   if (ghFetchOnce(ch, out, err, en)) return true;
   if (strncmp(err, "NO FIRMWARE FILE", 16) != 0 && strncmp(err, "UNEXPECTED ANSWER", 17) != 0) return false;
-  delay(2000);
+  ghWait(2000);
   return ghFetchOnce(ch, out, err, en);
 }
 
@@ -358,6 +365,7 @@ static void fwKeepAlive() { renderLeds(); }
 
 // The slow steps: join, check, download. Each one blocks, the display task keeps drawing.
 static void fwWork() {
+  ghIdle = fwKeepAlive;
   if (fwUi.state == FW_JOIN) {
     if (WiFi.status() == WL_CONNECTED) {
       fwSet(FW_CHECK);
@@ -437,6 +445,7 @@ static void fwStep(bool a, bool b, bool pa, bool pb) {
 static GhInfo  ghWebInfo;
 
 static void ghWebCheck() {                                        // GET /api/fwcheck
+  ghIdle = fwKeepAlive;                                           // keeps the LEDs pulsing while it waits
   char err[48] = "";
   String o;
   ghDetail[0] = 0;
