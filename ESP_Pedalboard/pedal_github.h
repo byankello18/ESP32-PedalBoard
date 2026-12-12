@@ -294,6 +294,7 @@ static void fwBegin() {
   WiFi.mode(WIFI_OFF);
   delay(100);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);                                           // same as WiFi mode: radio power saving wakes the radio ~10x a second, and that makes the screen flicker
   WiFi.setHostname("pedalboard");
   upReason = 0; upShown = 0;
   WiFi.begin(ss, pw);
