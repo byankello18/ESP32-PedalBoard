@@ -308,6 +308,45 @@ if(j.kind==0){g.innerHTML='<div class=card>You are up to date: <b>v'+E(j.cur)+'<
 var w=['','Update','Downgrade','Switch'][j.kind];
 g.innerHTML='<div class=card>Running <b>v'+E(j.cur)+'</b><br>Available on '+(j.ch?'Dev':'Stable')+': <b style="color:#3ddc97">v'+E(j.nw)+'</b> ('+j.kb+' KB)</div><button class="pri w" onclick=gi()>'+w+' to v'+E(j.nw)+'</button>'}).catch(function(){g.innerHTML='<p class=hint>Connection lost</p>'})}
 function gi(){if(!confirm('Install this firmware? The unit restarts and installs it on its own screen, then restarts again (about a minute). Do not power it off.'))return;post('/api/fwinstall',{}).then(function(t){if(t.indexOf('OK')!=0){msg(t,1);return}$('gh').innerHTML='<div class=card><b>The unit is restarting to install the update.</b><br>Watch its screen: it connects, downloads and restarts by itself. This page stops responding meanwhile. Reload it in a minute or two.</div>'}).catch(function(){msg('Connection lost',1)})}
+function draw(){$('vs').textContent='Pedalboard v'+S.ver;dCh();dCl();dSe();dAs();dGr();dNe();dFw()}
+function show(t){T=t;var p=document.querySelectorAll('.pn'),b=document.querySelectorAll('#tabs button'),i;
+for(i=0;i<p.length;i++)p[i].className='pn'+(p[i].id=='p-'+t?' on':'');
+for(i=0;i<b.length;i++)b[i].className=b[i].getAttribute('data-t')==t?'on':'';
+if(t=='se'){dAs();dGr()}if(t=='ne')ln(0)}
+function ln(sc){if(sc)msg('Scanning... this takes a few seconds');fetch('/api/nets'+(sc?'?scan=1':'')).then(function(r){return r.json()}).then(function(j){NETS=j.n;var a=$('mn')?$('mn').value:'',p=$('pw')?$('pw').value:'';dNe();$('mn').value=a;$('pw').value=p;if(sc)msg(NETS.length+' networks found')}).catch(function(){msg('Scan failed',1)})}
+function load(keys){return fetch('/api/state').then(function(r){return r.json()}).then(function(s){S=s;var b=base();if(!W)W=cp(b);else(keys||['ch','se','as','gr','cl']).forEach(function(k){W[k]=cp(b[k])});draw()})}
+function sv(k){var o={},u,i;
+if(k=='ch'){u='/api/names';for(i=0;i<24;i++)o['n'+i]=W.ch[i]}
+else if(k=='cl'){u='/api/colors';o.cm=W.cl[0];for(i=0;i<24;i++)o['c'+i]=W.cl[i+1]}
+else if(k=='se'){u='/api/settings';for(i in W.se)o[i]=W.se[i]}
+else if(k=='as'){u='/api/assign';for(i=0;i<24;i++)o['s'+i]=W.as[i]}
+else{u='/api/groups';for(i=0;i<6;i++)o['g'+i]=W.gr[i]}
+post(u,o).then(function(t){if(t.indexOf('OK')==0){msg('Saved');return load([k])}msg(t,1)}).catch(function(){msg('Connection lost',1)})}
+function bk(){var o={app:'pedalboard',ver:S.ver,se:{mode:S.mode,bright:S.bright,on:S.on,ic:S.ic,glow:S.glow,midi:S.midi,theme:S.theme},names:S.names,sw:S.sw,gr:S.gr,cm:S.cm,cc:S.cc};var b=new Blob([JSON.stringify(o)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pedalboard-backup.json';document.body.appendChild(a);a.click();document.body.removeChild(a);msg('Backup downloaded')}
+function rs(){var f=$('rf').files[0];if(!f){msg('Choose a backup file first',1);return}
+var r=new FileReader();r.onload=function(){var o,i;try{o=JSON.parse(r.result)}catch(e){msg('Not a valid backup file',1);return}
+if(!o||o.app!='pedalboard'||!o.se||!o.names||o.names.length!=24||!o.sw||o.sw.length!=24||!o.gr||o.gr.length!=6||!o.cc||o.cc.length!=24){msg('Not a Pedalboard backup',1);return}
+if(!confirm('Replace the unit\'s current names, colors, assignments, groups and settings with this backup?'))return;
+var a={},b={},c={},d={},e={};for(i in o.se)a[i]=o.se[i];for(i=0;i<24;i++){b['s'+i]=o.sw[i];c['n'+i]=o.names[i];e['c'+i]=o.cc[i]}for(i=0;i<6;i++)d['g'+i]=o.gr[i];e.cm=o.cm;
+post('/api/settings',a).then(function(){return post('/api/assign',b)}).then(function(){return post('/api/groups',d)}).then(function(){return post('/api/names',c)}).then(function(){return post('/api/colors',e)}).then(function(){msg('Restored');return load(['ch','se','as','gr','cl'])}).catch(function(){msg('Restore failed',1)})};r.readAsText(f)}
+function rv(k){W[k]=cp(base()[k]);draw()}
+function sn(){var s=$('mn').value||$('ss').value,p=$('pw').value;if(!s){msg('Pick or type a network',1);return}
+post('/save',{ssid:s,pass:p}).then(function(t){if(t.indexOf('OK')==0)$('net').innerHTML='<div class=card><b>Connecting...</b><p class=hint>The unit is joining your network. If you were connected to Pedalboard-Setup, your phone will leave it. The unit\'s screen shows its new address when it is ready.</p></div>';else msg(t,1)}).catch(function(){$('net').innerHTML='<div class=card><b>Connecting...</b><p class=hint>The unit is joining your network. Check its screen for the new address.</p></div>'})}
+function fg(){if(!confirm('Forget the saved network? The unit goes back to its Pedalboard-Setup hotspot.'))return;post('/forget',{}).then(function(){$('net').innerHTML='<div class=card><b>Network forgotten</b><p class=hint>Join the Pedalboard-Setup WiFi (password: pedalboard) and open 192.168.4.1.</p></div>'}).catch(function(){})}
+function ex(){if(!confirm('Leave WiFi mode and restart the unit?'))return;post('/exit',{}).catch(function(){});$('w').innerHTML='<p class=vs style="margin-top:40px">The unit is restarting. You can close this page.</p>'}
+function up(){var f=$('f').files[0];if(!f){msg('Choose a .bin file first',1);return}
+var x=new XMLHttpRequest();x.open('POST','/update?size='+f.size);x.upload.onprogress=function(e){if(e.lengthComputable)$('pg').value=100*e.loaded/e.total};
+x.onload=function(){$('us').textContent=x.responseText.indexOf('OK')==0?'Done. The unit is restarting into normal mode.':x.responseText};
+x.onerror=function(){$('us').textContent='Connection lost (the unit may be restarting).'};
+var d=new FormData();d.append('firmware',f);$('us').textContent='Uploading...';x.send(d)}
+document.getElementById('tabs').onclick=function(e){var t=e.target.getAttribute('data-t');if(t)show(t)};
+$('rows').oninput=function(e){var t=e.target,i=+t.getAttribute('data-i'),v=t.value.toUpperCase().replace(/[^A-Z0-9 \-&.+\/#!'():]/g,'').slice(0,12);if(v!=t.value)t.value=v;W.ch[i]=v;$('c'+i).textContent=v.length+'/12';bar('ch')};
+$('cmode').onclick=function(e){var t=e.target;if(!t.hasAttribute('data-v'))return;W.cl[0]=+t.getAttribute('data-v');dCl()};
+$('crows').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-v')||!p.hasAttribute('data-i'))return;W.cl[+p.getAttribute('data-i')+1]=+t.getAttribute('data-v');W.cl[0]=1;dCl()};
+$('set').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-v')||!p.hasAttribute('data-k'))return;W.se[p.getAttribute('data-k')]=+t.getAttribute('data-v');dSe()};
+$('set').onchange=function(e){if(e.target.getAttribute('data-k')=='midi'){W.se.midi=+e.target.value;bar('se')}};
+$('asn').onchange=function(e){W.as[+e.target.getAttribute('data-i')]=+e.target.value;bar('as')};
+$('grp').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-c'))return;W.gr[+p.getAttribute('data-g')]^=1<<+t.getAttribute('data-c');dGr()};
 $('fwc').onclick=function(e){var t=e.target;if(!t.hasAttribute('data-v'))return;var v=+t.getAttribute('data-v');post('/api/fwchan',{c:v}).then(function(){S.chan=v;dFw();$('gh').innerHTML=''}).catch(function(){msg('Connection lost',1)})};
 load().then(function(){var h=location.hash.slice(1);show(S.ap?'ne':(/^(ch|se|ne|fw)$/.test(h)?h:'ch'))}).catch(function(){msg('Could not load the unit state',1)});
 </script></div></body></html>
