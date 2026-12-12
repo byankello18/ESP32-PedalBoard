@@ -20,6 +20,7 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - Installing from the web page restarts the unit, which then downloads and
   installs the update on its own screen (the web server and the secure
   download do not fit in memory together).
+- Update screens and the web page wording were polished.
 
 1.0.2
 -----
