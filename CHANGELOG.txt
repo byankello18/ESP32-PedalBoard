@@ -32,6 +32,10 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - The answer from GitHub is read in small pieces. Before, it needed one
   4 KB block of free memory, and when there wasn't one the answer came
   back empty and the check had to try again (slower, and it could fail).
+- MIDI presets: the screen and the LEDs no longer show each step of a
+  preset (all off, then each channel on). They keep showing the old state
+  and change once, to the final state, when the preset is complete: at
+  PC 100, at a footswitch press, or 150 ms after the last change.
 - LEDs are sent about 5 times faster (1 ms instead of 5-6 ms per update,
   and only the strip that changed is sent). Colours and timing are the
   same as before.

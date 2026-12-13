@@ -139,11 +139,26 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
     CHECK(g_rmtFirst.level0==1 && g_rmtFirst.level1==0 && g_rmtFirst.duration0==(one?8u:4u) && g_rmtFirst.duration1==(one?4u:8u));
     tap(3); run(5); }
   // MIDI ignored in a menu, works in run
-  { uint32_t pc0=ui.pressCount, ns=ui.nameSeq; Serial1.feedb({0xC0,10,0xC0,100}); run(10); CHECK(Str[9]=='1');
+  { uint32_t pc0=ui.pressCount, ns=ui.nameSeq; Serial1.feedb({0xC0,0,0xC0,10,0xC0,100}); run(10); CHECK(Str[9]=='1');
     CHECK(ui.pressCount==pc0+1 && ui.nameSeq==ns+1 && ui.nameCh==100);                    // MIDI jumps the animation like a footswitch
-    Serial1.feedb({0xC0,40}); run(10); CHECK(Str[9]=='0' && ui.pressCount==pc0+2 && ui.nameSeq==ns+2);
-    Serial1.feedb({0xC0,10}); run(10); Serial1.feedb({0xC0,0}); run(10); CHECK(ui.pressCount==pc0+4 && ui.nameSeq==ns+4 && Str[9]=='0');
-    Serial1.feedb({0xC0,10,0xC0,100}); run(10); }
+    CHECK(ui.runOn==MASK(9) && !ui.staged);
+    // a burst without PC 100: the screen keeps the old state until MIDI_SETTLE_MS of quiet, then jumps once
+    Serial1.feedb({0xC0,40}); run(10); CHECK(Str[9]=='0' && ui.pressCount==pc0+1 && ui.runOn==MASK(9) && !ui.staged);
+    run(200); CHECK(ui.pressCount==pc0+2 && ui.nameSeq==ns+2 && ui.runOn==0 && ui.staged);
+    Serial1.feedb({0xC0,10}); run(10); Serial1.feedb({0xC0,3}); run(10); Serial1.feedb({0xC0,0}); run(10); Serial1.feedb({0xC0,12}); run(10);
+    CHECK(ui.pressCount==pc0+2 && ui.runOn==0);                                            // in the middle: nothing shown yet
+    { uint32_t f0=g_rmtWrites[PIN_LED_RIGHT]; run(100); CHECK(g_rmtWrites[PIN_LED_RIGHT]==f0); }   // LEDs keep the old state too
+    run(100); CHECK(ui.pressCount==pc0+3 && ui.nameSeq==ns+3 && ui.runOn==MASK(11) && Str[9]=='0');   // only the final state, one jump
+    // a burst ending with PC 100: shown at once; the rack and the screen agree
+    Serial1.feedb({0xC0,0}); run(10); Serial1.feedb({0xC0,2}); run(10); Serial1.feedb({0xC0,5}); run(10);
+    CHECK(ui.runOn==MASK(11) && ui.pressCount==pc0+3);
+    Serial1.feedb({0xC0,100}); run(4); CHECK(ui.runOn==(MASK(1)|MASK(4)) && !ui.staged && ui.pressCount==pc0+4 && last24(Serial2)=="010010000000000000000000");
+    // a footswitch press ends an open burst straight away and its own toast wins
+    Serial1.feedb({0xC0,0}); run(10); CHECK(ui.runOn==(MASK(1)|MASK(4)));
+    CHECK(chOf(7)==7);                                                                      // footswitch 8 = channel 8 here
+    pressed|=1u<<7; run(100); CHECK(ui.runOn==MASK(7) && ui.nameCh==7 && ui.nameOn && ui.pressCount==pc0+6); pressed&=~(1u<<7); run(100);
+    run(300); CHECK(ui.pressCount==pc0+6);                                                  // and nothing jumps again later
+    Serial1.feedb({0xC0,0,0xC0,10,0xC0,100}); run(10); }
   CHECK(Str[9]=='1');
   both(); Serial1.feedb({0xC0,0,0xC0,100}); run(10); CHECK(Str[9]=='1'); CHECK(strstr(midiLog.line[0],"IGNORED")!=nullptr);
   left(); left(); left(); left(); left(); right(); CHECK(ui.mode==UI_RUN);
@@ -196,7 +211,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   T+=2000; tick(2); CHECK(!toastLive && !toastBandOn); shot("p_toast_wave_gone.ppm");
   tap(3); CHECK(!ui.nameOn); tick(2); T+=100; tick(2); shot("p_toast_wave_off.ppm");
   cfg.theme=THEME_UFO; shownMode=255; tick(3); tap(19); tick(2); T+=100; tick(2); CHECK(toastLive); shot("p_toast_ufo.ppm"); T+=2000; tick(2); CHECK(!toastLive); cfg.theme=THEME_DEFAULT; shownMode=255;
-  tick(3); Serial1.feedb({0xC0,3,0xC0,4}); run(10); tick(2); T+=100; tick(2); CHECK(toastLive && toastPlain && !strcmp(toastName,"MIDI")); shot("p_toast_midi.ppm"); T+=2000; tick(2); CHECK(!toastLive);
+  tick(3); Serial1.feedb({0xC0,3,0xC0,4}); run(200); tick(2); T+=100; tick(2); CHECK(toastLive && toastPlain && !strcmp(toastName,"MIDI")); shot("p_toast_midi.ppm"); T+=2000; tick(2); CHECK(!toastLive);
   { uint32_t s0=ui.nameSeq; strcpy(chName[4],""); tap(5); T+=100; tick(2); CHECK(ui.nameSeq==s0+1 && !toastLive); strcpy(chName[4],"REVERB"); }   // unnamed channel: no toast
   allOff(); run(20); ui.page=PAGE_ANIM; shownMode=255; tick(2);
   cfg.theme=THEME_UFO; ui.page=PAGE_ANIM; shownMode=255; tick(3); shot("p_ufo.ppm"); cfg.theme=THEME_DEFAULT; shownMode=255;
@@ -218,7 +233,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   uiBump(); tick(2);
   left(); CHECK(ui.page==PAGE_CHAIN); tick(2); shot("p_chain_names.ppm"); right(); CHECK(ui.page==PAGE_PEDALS);
   right(); CHECK(ui.page==PAGE_MIDI); tick(2); shot("p_midi0.ppm");
-  uint32_t cnt0=midiLog.count; Serial1.feedb({0xC0,5,0xC0,33,0xC0,100}); run(20); Serial1.feedb({0xC1,7}); run(20); Serial1.feedb({0xC0,100}); run(20); Serial1.feedb({0xC0,9}); run(20); tick(2); shot("p_midi1.ppm");
+  uint32_t cnt0=midiLog.count; Serial1.feedb({0xC0,5,0xC0,33,0xC0,100}); run(20); Serial1.feedb({0xC1,7}); run(20); Serial1.feedb({0xC0,100}); run(20); Serial1.feedb({0xC0,9}); run(200); tick(2); shot("p_midi1.ppm");
   CHECK(ui.staged); CHECK(midiLog.count==cnt0+5);
   right(); CHECK(ui.page==PAGE_SYS); tick(2); shot("p_sys.ppm");
   right(); CHECK(ui.page==PAGE_ANIM);

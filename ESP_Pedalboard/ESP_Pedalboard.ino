@@ -32,7 +32,8 @@
 //   * turning a channel ON turns OFF every other channel that shares a group with it
 //   * MIDI Program Change:  1-24 = channel ON, 31-54 = channel OFF, 0 = all off,
 //                           100 = send state to the rack   (everything but 100 only stages)
-//                           the screen reacts to each one like a footswitch press (toast says MIDI)
+//                           the screen and LEDs show a burst of these once, at its end, like one footswitch
+//                           press (toast says MIDI): at PC 100, at a footswitch press, or 150 ms after the last one
 //   * boot state is ALL OFF
 // The display runs in its own task on core 0, so redraws never delay a footswitch press.
 //
@@ -264,6 +265,7 @@ char chName[NUM_CH][NAME_LEN + 1];
 // Last few MIDI program changes, for the MIDI info page (written by the main loop, read by the display task).
 struct MidiLog { char line[5][24]; int16_t lastPc; uint32_t count; } midiLog = {{"", "", "", "", ""}, -1, 0};
 char lastSent[NUM_CH];             // what the rack last received
+char viewStr[NUM_CH];              // what the LEDs and the screen show: Str, except during a MIDI burst (see midiShow)
 uint32_t pageSaveAt = 0;           // page changes are written to flash a moment after the last press, not on every press
 uint32_t toastUntil = 0;
 
@@ -418,13 +420,30 @@ void uiJump(int ch) {
   ui.pressCount = ui.pressCount + 1;
 }
 
+// A preset usually arrives as a burst (all off, then each channel on, then PC 100). The LEDs and the screen keep showing
+// what they showed before until the burst ends, then show only the final state with one animation jump: the burst ends
+// at PC 100, at a footswitch press, or when MIDI_SETTLE_MS pass with no further change.
+#define MIDI_SETTLE_MS 150
+bool     midiHold = false;         // a burst is open: viewStr is not following Str
+uint32_t midiLastAt = 0;           // when its last change arrived
+int8_t   midiJumpCh = -1;          // channel of its last change (ripple position, -1 = centre)
+
+void midiShow() {
+  if (!midiHold) return;
+  midiHold = false;
+  memcpy(viewStr, Str, NUM_CH);
+  uiJump(midiJumpCh);
+}
+
 void midiProgram(uint8_t pc) {
   midiLogAdd(pc, nullptr);
   Serial.printf("MIDI PC %u\n", pc);
-  if (pc == 0)                    { allOff(); uiJump(-1); }
-  else if (pc >= 1 && pc <= 24)   { setChannel(pc - 1, true);  uiJump(pc - 1); }
-  else if (pc >= 31 && pc <= 54)  { setChannel(pc - 31, false); uiJump(pc - 31); }
-  else if (pc == 100)             sendToRack();
+  int8_t ch = -2;
+  if (pc == 0)                    { allOff(); ch = -1; }
+  else if (pc >= 1 && pc <= 24)   { setChannel(pc - 1, true);  ch = pc - 1; }
+  else if (pc >= 31 && pc <= 54)  { setChannel(pc - 31, false); ch = pc - 31; }
+  else if (pc == 100)             { sendToRack(); midiShow(); }
+  if (ch != -2) { midiHold = true; midiLastAt = millis(); midiJumpCh = ch; }
 }
 
 uint8_t midiDataLen(uint8_t s) {
@@ -823,7 +842,7 @@ void renderLedsNow() {
     uint32_t c = isHeld ? heldCol : 0;
     switch (mode) {
       case UI_RUN:
-        if (ch < NUM_CH) c = (Str[ch] == '1') ? (colMode ? palCol(onColOf(ch), onLv) : onCol) : idleCol;     // unassigned = lit only while held
+        if (ch < NUM_CH) c = (viewStr[ch] == '1') ? (colMode ? palCol(onColOf(ch), onLv) : onCol) : idleCol;     // unassigned = lit only while held
         break;
       case UI_ASSIGN:
         if (i == ui.selSw) c = selCol;                                // the footswitch being assigned
@@ -1171,9 +1190,11 @@ void pollSerialCommands() {
 
 // Hands the info pages what they need (which channels are on, whether MIDI changes are waiting to be sent).
 void uiRunSync() {
+  if (midiHold && (ui.mode != UI_RUN || millis() - midiLastAt >= MIDI_SETTLE_MS)) midiShow();
+  if (!midiHold) memcpy(viewStr, Str, NUM_CH);
   uint32_t on = 0;
-  for (uint8_t c = 0; c < NUM_CH; c++) if (Str[c] == '1') on |= MASK(c);
-  bool st = memcmp(Str, lastSent, NUM_CH) != 0;
+  for (uint8_t c = 0; c < NUM_CH; c++) if (viewStr[c] == '1') on |= MASK(c);
+  bool st = memcmp(viewStr, lastSent, NUM_CH) != 0;
   if (ui.runOn != on || ui.staged != st) { ui.runOn = on; ui.staged = st; uiBump(); }
 }
 
@@ -1217,6 +1238,7 @@ void setup() {
 
   allOff();
   sendToRack();                                              // boot state: everything off
+  memcpy(viewStr, Str, NUM_CH);
 
   uiGo(UI_RUN, 0);
   ui.page = cfg.page;
@@ -1308,6 +1330,7 @@ void loop() {
   for (uint8_t i = 0; i < NUM_SW; i++) {
     if (!(pressedEv & MASK(i))) continue;
     if (ui.mode == UI_RUN) {
+      midiShow();                                            // a press ends an open MIDI burst (its own toast then wins)
       onSwitchPress(i);
       { uint8_t pc = chOf(i); if (pc < NUM_CH) { ui.nameOn = (Str[pc] == '1'); ui.nameCh = pc; ui.nameSeq = ui.nameSeq + 1; } }
       ui.pressX = 40 + 80 * (int)ledCol[i];                  // where the wave ripple starts
