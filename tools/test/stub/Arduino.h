@@ -33,9 +33,18 @@ struct EspStub{ unsigned getFreeHeap(){return 200000;} unsigned getMaxAllocHeap(
 struct String : std::string { String(){} String(const char*s):std::string(s?s:""){} String(const std::string&s):std::string(s){} unsigned length() const {return (unsigned)size();} String substring(int a,int b) const {return String(std::string::substr(a,b-a).c_str());} String& operator+=(const char*s){std::string::append(s);return *this;} String& operator+=(char c){std::string::push_back(c);return *this;} String& operator+=(const String&s){std::string::append(s);return *this;} long toInt() const {return atol(c_str());} void reserve(unsigned n){std::string::reserve(n);} int indexOf(const char*t,int from=0) const {size_t r=find(t,from); return r==npos?-1:(int)r;} int indexOf(char c,int from=0) const {size_t r=find(c,from); return r==npos?-1:(int)r;} bool startsWith(const char*t) const {return rfind(t,0)==0;} bool endsWith(const char*t) const {size_t n=strlen(t); return size()>=n && compare(size()-n,n,t)==0;} String substring(int a) const {return String(std::string::substr(a).c_str());} };
 unsigned long esp_random(); void randomSeed(unsigned long); long random(long a,long b);
 typedef void (*TaskFunction_t)(void*);
-inline int xTaskCreatePinnedToCore(TaskFunction_t f,const char*,int,void*,int,void*,int){ extern TaskFunction_t g_task; g_task=f; return 1; }
+inline TaskFunction_t g_ledTask=nullptr;                       // the LED keep-alive task (not run by the simulation: it loops forever)
+typedef void* TaskHandle_t;
+inline int xTaskCreatePinnedToCore(TaskFunction_t f,const char*n,int,void*,int,void*h,int){ extern TaskFunction_t g_task; if(n&&!strcmp(n,"leds")) g_ledTask=f; else g_task=f; if(h) *(TaskHandle_t*)h=(void*)f; return 1; }
+inline unsigned uxTaskGetStackHighWaterMark(TaskHandle_t){ return 1000; }
 inline void (*g_delayHook)()=nullptr;
 inline void vTaskDelay(int){ if(g_delayHook) g_delayHook(); }
+typedef void* SemaphoreHandle_t; inline int g_semTaken=0;           // single-threaded simulation: the lock is always free
+#define pdTRUE 1
+#define pdMS_TO_TICKS(ms) (ms)
+inline SemaphoreHandle_t xSemaphoreCreateMutex(){ static int m; return &m; }
+inline int xSemaphoreTake(SemaphoreHandle_t,int){ g_semTaken++; return pdTRUE; }
+inline int xSemaphoreGive(SemaphoreHandle_t){ g_semTaken--; return pdTRUE; }
 
 #include <time.h>
 static inline void configTime(long,int,const char*,const char* =nullptr){}

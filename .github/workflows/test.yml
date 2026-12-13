@@ -1,0 +1,31 @@
+name: Offline tests
+
+# Runs tools/test/run.sh (simulated unit + web page script check). No hardware, no firmware, no releases.
+# Runs on every push to any branch, so a test-only branch can be checked without touching the dev release.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libssl-dev
+          g++ --version | head -1
+          node --version
+
+      - name: Run offline tests
+        run: bash tools/test/run.sh

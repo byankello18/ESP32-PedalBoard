@@ -235,6 +235,9 @@ uint32_t lastChg[NUM_SW];
 
 Btn btn1 = {PIN_BTN1, false, false, 0};     // left
 Btn btn2 = {PIN_BTN2, false, false, 0};     // right
+uint32_t vBtnUntil[2] = {0, 0};              // test aid: Serial "k" holds a button down (as if pressed) until this time
+volatile uint32_t ledLastMs = 0, ledMaxGap = 0;  // WiFi mode: longest pause between LED redraws (printed with slow web requests)
+volatile bool ledHold = false;                   // set while talking to GitHub: the LED task stays out of the way (see ledTask)
 
 uint8_t  midiStatus = 0;           // running status
 uint8_t  midiData[2];
@@ -505,7 +508,8 @@ void updateInput() {
 // Sets b.pressEv for one pass of loop() when the button has been pressed (debounced).
 void updateBtn(Btn &b) {
   uint32_t now = millis();
-  bool raw = (digitalRead(b.pin) == LOW);
+  uint32_t vu = vBtnUntil[&b == &btn1 ? 0 : 1];
+  bool raw = (digitalRead(b.pin) == LOW) || (vu && (int32_t)(vu - now) > 0);
   b.pressEv = false;
   if (raw != b.down && (now - b.lastChg) >= BTN_DEBOUNCE_MS) {
     b.lastChg = now;
@@ -695,7 +699,36 @@ void pushFrame(const uint32_t *frame) {              // sends a frame to the LED
   stripBtn.show();
 }
 
+// WiFi mode: the main loop can wait seconds on the network while the web server sends the page, so a small task keeps
+// the LEDs breathing on its own. It is only started when WiFi mode starts (which always ends with a restart): normal
+// operation and CHECK FOR UPDATES run exactly as before, with the loop alone drawing the LEDs and the full memory
+// (the secure download on the update screens needs every KB; with the task running from power-up it failed).
+// The lock makes sure only one of them talks to the LED strips at a time.
+// While the unit talks to GitHub (check, download) the task pauses (ledHold): sending to the LEDs re-creates the RMT channel
+// for each strip, and doing that alongside the secure connection made GitHub's answer arrive empty (tested on the spare board,
+// 1 of 4 checks worked). Those paths keep the LEDs breathing themselves between reads (ghIdle), as before.
+static SemaphoreHandle_t ledLock = nullptr;
+void renderLedsNow();
 void renderLeds() {
+  if (ledLock && xSemaphoreTake(ledLock, 0) != pdTRUE) return;   // the other side is drawing this very moment: skip
+  renderLedsNow();
+  if (ledLock) xSemaphoreGive(ledLock);
+}
+static void ledTask(void *) {
+  for (;;) {
+    uint8_t m = ui.mode;
+    if (!ui.bootStage && !ledHold && m == UI_UPDATE) renderLeds();
+    vTaskDelay(pdMS_TO_TICKS(15));
+  }
+}
+TaskHandle_t ledTaskH = nullptr;
+void ledTaskStart() {
+  if (ledTaskH) return;                                      // once per power-up (WiFi mode is left by restarting)
+  ledLock = xSemaphoreCreateMutex();
+  xTaskCreatePinnedToCore(ledTask, "leds", 3072, NULL, 1, &ledTaskH, 1);   // core 1, same priority as the loop
+}
+
+void renderLedsNow() {
   uint32_t frame[NUM_SW + 2];
   if (ui.bootStage) {                                // boot light show
     static uint32_t lastBoot = 0;
@@ -709,6 +742,7 @@ void renderLeds() {
     return;
   }
   if (ui.mode == UI_UPDATE) {                        // WiFi mode: slow breathing, colour = what is happening
+    { uint32_t now = millis(); if (ledLastMs && now - ledLastMs > ledMaxGap) ledMaxGap = now - ledLastMs; ledLastMs = now; }
     float br = 0.30f + 0.70f * (0.5f + 0.5f * sinf(millis() / 1000.0f * (upUi.state == UP_UPLOADING ? 6.0f : 2.0f)));
     uint8_t lvl = (uint8_t)(cfg.brightness * br);
     uint32_t c;
@@ -994,6 +1028,7 @@ void printHelp() {
   Serial.println("  i <0-3>           idle glow: 0 off, 1 low, 2 medium, 3 high");
   Serial.println("  c <0-16>          MIDI channel (0 = any)");
   Serial.println("  x                 factory reset: settings, names, colours, map and groups back to defaults (WiFi login is kept)");
+  Serial.println("  k <1|2|12> [ms]   press the left (1), right (2) or both (12) buttons for ms (default 150); k alone = show mode/cursor");
 }
 
 void printStatus() {
@@ -1025,8 +1060,24 @@ void handleCommand(char *line) {
   if (!cmd) return;
   char *a1 = strtok(NULL, " \t");
   char *a2 = strtok(NULL, " \t");
+  if ((ui.mode == UI_UPDATE || ui.mode == UI_FW) && cmd[0] != 'k' && cmd[0] != '?') { Serial.println("WiFi/update mode: only k works here"); return; }
   switch (cmd[0]) {
     case '?': printHelp(); break;
+    case 'k': {
+      if (!a1) {
+        extern TaskHandle_t ledTaskH;
+        Serial.printf("mode %u cursor %u, free memory %u KB, largest block %u KB, LED task stack unused %u bytes\n", (unsigned)ui.mode, (unsigned)ui.cursor,
+                      (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024), ledTaskH ? (unsigned)uxTaskGetStackHighWaterMark(ledTaskH) : 0u);
+        break;
+      }
+      uint32_t ms = a2 ? (uint32_t)constrain(atoi(a2), 50, 10000) : 150, until = millis() + ms;
+      bool l = strchr(a1, '1') != nullptr, r = strchr(a1, '2') != nullptr;
+      if (!l && !r) { Serial.println("usage: k <1|2|12> [ms]"); break; }
+      if (l) vBtnUntil[0] = until;
+      if (r) vBtnUntil[1] = until;
+      Serial.printf("k: %s%s for %lu ms\n", l ? "left " : "", r ? "right" : "", (unsigned long)ms);
+      break;
+    }
     case 'p': printStatus(); break;
     case 'a': allOff(); sendToRack(); break;
     case 's': sendToRack(); break;
@@ -1153,6 +1204,7 @@ void updateModeLoop() {
   static bool forgot = false;
   updateBtn(btn1);
   updateBtn(btn2);
+  pollSerialCommands();                                      // only "k" (virtual buttons) is accepted in this mode
   while (Serial1.available() > 0) Serial1.read();            // MIDI is ignored
   updateTick();
   if (btn1.down && btn2.down) { Serial.println("Leaving WiFi mode: restarting"); delay(100); ESP.restart(); return; }
@@ -1167,6 +1219,7 @@ void updateModeLoop() {
 void fwModeLoop() {
   updateBtn(btn1);
   updateBtn(btn2);
+  pollSerialCommands();                                      // only "k" (virtual buttons) is accepted in this mode
   while (Serial1.available() > 0) Serial1.read();
   fwStep(btn1.down, btn2.down, btn1.pressEv, btn2.pressEv);
   renderLeds();

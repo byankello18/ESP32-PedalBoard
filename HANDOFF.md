@@ -1,4 +1,31 @@
-# Handoff notes (written 2026-12-13, end of a long session)
+# Handoff notes (written 2026-12-13, end of a long session; spare-board session added below)
+
+## Spare-board session, 2026-12-13 (read this first, it supersedes "Open problem" below)
+A spare ESP32 (same module, no screen/buttons/LEDs, CP210x on COM4) was used to test without touching the owner's board.
+Core stays **3.3.12** (owner's decision after an A/B: 4.0.0 blocked the loop more, 28 s vs 10 s over 60 requests).
+- **Freeze while the page loads: cause found.** `upServer.handleClient()` blocks while our handler *sends the reply*
+  (receiving/parsing is ~3 ms). Sending the 23 KB page over WiFi took 0.3-4.8 s on the spare (good signal, -50 dBm;
+  it varies a lot run to run). The LEDs are drawn from the same loop, so they stopped for that long. Memory was fine.
+  Fixes, each measured on the spare:
+  1. LED task (`ledTask`, started by `updateBegin`, WiFi mode only): LEDs' longest pause 24-30 ms during a 4.8 s send;
+     same build without the task: pauses equal to the send time (up to 1450 ms).
+  2. ETag (`upEtag`, version + build time) + `Cache-Control: no-cache`: repeat page loads get 304; browser transfer 300 B.
+     In a 12-round run only the first full page send blocked the loop.
+  3. The slow-request log now names the request and splits reply vs receiving, plus "LEDs longest pause".
+  Not reproduced on the spare: minutes-long freezes (the owner's board has a screen task and maybe worse WiFi).
+- **Web page GitHub check: was memory-marginal, now fixed.** With the web server running, the secure connection ran out
+  of memory (`PK verify failed with error 0x10` = MPI_ALLOC_FAILED; one OOM abort inside the mDNS task). Fix: `GhMdnsPause`
+  stops mDNS for the check (frees ~6 KB, largest block back to 47 KB): 4/4 and 6/6 checks passed.
+  The LED task is paused during GitHub work (`ledHold`) and is NOT started at power-up: with it running alongside the
+  secure connection, 1 of 4 checks worked, and the restart-and-install download failed (0x4290, memory).
+- **Web install button verified end to end on the spare**: check -> install -> restart -> download -> SHA-256 -> boots
+  `1.1.0-dev.22`.
+- Test aid: Serial `k 1|2|12 [ms]` presses buttons (also works in WiFi/update mode, where other commands are refused).
+  Menu path to WiFi mode from boot: `k 12`, `k 1`, `k 1`, `k 2` (Settings), 8 x `k 1`, `k 2`.
+- An endless repeated Serial line was seen once on a 4.0.0 build; never reproduced on 3.3.12 or 4.0.0 since.
+- `dev` is both a branch and a tag name: use `git switch dev` / `refs/heads/dev`, not `git checkout dev`.
+- Offline tests were updated (stubs: SHA2Builder, headers, semaphores, mDNS end) but have NOT been run yet: no g++ here.
+  `.github/workflows/test.yml` runs them on GitHub for any branch.
 
 Read this first. It says where the project stands, what has been tried, and how the owner wants to work.
 

@@ -47,6 +47,7 @@ static void ledsShot(const char*name, int nsamp, int stages[][2]){
 int main(){ setvbuf(stdout,0,_IONBF,0);
   setup();
   CHECK(g_task!=nullptr);
+  CHECK(g_ledTask==nullptr && g_semTaken==0);                     // normal operation: no LED keep-alive task (only WiFi mode starts it)
   CHECK(ui.bootStage==1);
   // boot input is ignored until the boot is over
   Serial2.out.clear(); tap(3); CHECK(Serial2.out.empty());
@@ -230,6 +231,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   // ---- UPDATE MODE
   cfg.theme=THEME_UFO; cfg.mode=MODE_ONE_TO_ONE; uiGo(UI_SETTINGS,8); run(60); tick(2); ESP.restarted=false;
   right(); CHECK(ui.mode==UI_UPDATE); run(60); tick(2); CHECK(upUi.state==UP_SETUP && WiFi.apOn && upNetN==3);   // 4 scan results, one duplicate name
+  CHECK(g_ledTask!=nullptr && g_semTaken==0);                     // WiFi mode started the LED keep-alive task; every renderLeds() released its lock
   CHECK(!strcmp(upNets[0],"HomeNet") && upNetRssi[0]==-60); shot("up_setup.ppm");
   upServer.req("GET","/"); CHECK(upServer.code==200 && upServer.body.find("id=tabs")!=std::string::npos && upServer.body.find("Save and connect")!=std::string::npos);
   upServer.req("GET","/api/nets"); CHECK(upServer.code==200 && upServer.body.find("\"s\":\"HomeNet\"")!=std::string::npos);
@@ -242,6 +244,11 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   { char b[40]=""; prefs.getString("wssid",b,sizeof b); CHECK(!strcmp(b,"HomeNet")); }
   upServer.req("GET","/"); CHECK(upServer.body.find("Upload and restart")!=std::string::npos && upServer.body.find("data:image/png;base64,iVBOR")!=std::string::npos && upServer.body.find("</html>")!=std::string::npos);
   { std::ofstream o("page.html"); o<<upServer.body; }
+  // ---- the browser may keep the page: tagged with this build, a repeat visit with the same tag gets 304 and no page
+  { std::string tag=upServer.sent["ETag"]; CHECK(tag.size()>10 && tag.find("1.1.0")!=std::string::npos && upServer.sent["Cache-Control"]=="no-cache");
+    upServer.hdr["If-None-Match"]=tag.c_str(); upServer.req("GET","/"); CHECK(upServer.code==304 && upServer.body.empty() && upServer.sent["ETag"]==tag);
+    upServer.hdr["If-None-Match"]="\"1.0.2-old\""; upServer.req("GET","/"); CHECK(upServer.code==200 && upServer.body.find("</html>")!=std::string::npos);
+    upServer.hdr.clear(); }
   // ---- web API: names, settings, assignments, groups
   upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"ap\":0")!=std::string::npos && upServer.body.find("\"ssid\":\"HomeNet\"")!=std::string::npos && upServer.body.find("\"saved\":1")!=std::string::npos && upServer.body.find("\"rssi\":-60")!=std::string::npos);
   { std::string b=upServer.body; fprintf(stderr,"STATE %s\n",b.c_str()); }
@@ -419,7 +426,9 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
     upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"chan\":0")!=std::string::npos);
     { FILE*f=fopen("/tmp/state.json","wb"); fwrite(upServer.body.data(),1,upServer.body.size(),f); fclose(f); upServer.req("GET","/"); f=fopen("/tmp/page.html","wb"); fwrite(upServer.body.data(),1,upServer.body.size(),f); fclose(f); upServer.req("GET","/api/nets"); f=fopen("/tmp/nets.json","wb"); fwrite(upServer.body.data(),1,upServer.body.size(),f); fclose(f); }
     upServer.req("GET","/"); CHECK(upServer.body.find("Check for updates")!=std::string::npos && upServer.body.find("Update from GitHub")!=std::string::npos && upServer.body.find("Upload and restart")!=std::string::npos);
+    { int e0=MDNS.ends;
     upServer.req("GET","/api/fwcheck"); CHECK(upServer.body.find("\"ok\":1")!=std::string::npos && upServer.body.find("\"nw\":\"1.1.1\"")!=std::string::npos && upServer.body.find("\"kind\":1")!=std::string::npos);
+    CHECK(MDNS.ends==e0+1 && MDNS.on && !ledHold); }                // mDNS paused for the check and back on; LED task released
     upServer.args["c"]="1"; upServer.req("POST","/api/fwchan"); CHECK(fwChanSel==1 && Preferences().getUChar("fwchan",0)==1); upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"chan\":1")!=std::string::npos);
     upServer.req("POST","/api/fwinstall"); CHECK(upServer.code==400);                      // channel changed: must check again first
     upServer.req("GET","/api/fwcheck"); CHECK(gm.lastApiUrl.find("tags/dev")!=std::string::npos);

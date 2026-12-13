@@ -16,7 +16,7 @@
 #include <NetworkClientSecure.h>
 #include <HTTPClient.h>
 #include <time.h>
-#include <mbedtls/sha256.h>
+#include <SHA2Builder.h>                        // core's Hash library: same API on core 3.3.x and 4.x (mbedTLS 4 hides sha256.h)
 
 #define GH_REPO          "byankello18/ESP32-PedalBoard"
 #define GH_ASSET_PREFIX  "ESP_Pedalboard_"
@@ -56,6 +56,10 @@ static uint8_t ghKind(const char *cur, const char *nw) {
   if (d1 >= 0 && d2 >= 0) return d2 > d1 ? GK_UPDATE : GK_DOWNGRADE;
   return GK_SWITCH;
 }
+
+// ---- the LED task pauses while we talk to GitHub (see ledTask in the main sketch); ghIdle keeps the LEDs going instead.
+extern volatile bool ledHold;
+struct GhLedHold { GhLedHold() { ledHold = true; } ~GhLedHold() { ledHold = false; } };
 
 // ---- waiting. The unit's own screens pass a function that keeps the LEDs pulsing, so a slow network doesn't look like a hang.
 static void (*ghIdle)() = nullptr;
@@ -212,6 +216,7 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
 }
 
 static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {   // one retry if the answer came back without the file (cut off, or not up to date yet)
+  GhLedHold hold;
   if (ghFetchOnce(ch, out, err, en)) return true;
   if (strncmp(err, "NO FIRMWARE FILE", 16) != 0 && strncmp(err, "UNEXPECTED ANSWER", 17) != 0) return false;
   ghWait(2000);
@@ -220,6 +225,7 @@ static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {   // one re
 
 // ---- download and install. 'tick' is called often (keeps the screen / web page alive); 'prog' gets bytes so far.
 static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t done, uint32_t total), char *err, size_t en) {
+  GhLedHold hold;
   ghDetail[0] = 0;
   if (WiFi.status() != WL_CONNECTED) { snprintf(err, en, "NOT CONNECTED TO WIFI"); return false; }
   if (!ghTimeSync(err, en)) return false;
@@ -247,9 +253,8 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
   }
   int len = http.getSize();
   if (len > 0 && (uint32_t)len != gi.size) { Update.abort(); free(buf); http.end(); snprintf(err, en, "FILE SIZE DOES NOT MATCH THE RELEASE"); return false; }
-  mbedtls_sha256_context sha;
-  mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts(&sha, 0);
+  SHA256Builder sha;
+  sha.begin();
 
   NetworkClient *st = http.getStreamPtr();
   uint32_t done = 0, lastData = millis();
@@ -270,13 +275,13 @@ static bool ghInstall(const GhInfo &gi, void (*tick)(), void (*prog)(uint32_t do
     if (r <= 0) continue;
     lastData = millis();
     if (Update.write(buf, r) != (size_t)r) { ok = false; why = "WRITE FAILED"; break; }
-    mbedtls_sha256_update(&sha, buf, r);
+    sha.add(buf, r);
     done += r;
     if (prog) prog(done, gi.size);
   }
   uint8_t dig[32];
-  mbedtls_sha256_finish(&sha, dig);
-  mbedtls_sha256_free(&sha);
+  sha.calculate();
+  sha.getBytes(dig);
   free(buf);
   http.end();
 
@@ -444,7 +449,22 @@ static void fwStep(bool a, bool b, bool pa, bool pb) {
 // ================================================================ on the web page (WIFI MODE)
 static GhInfo  ghWebInfo;
 
+// The secure connection needs most of the memory that is left while the web server runs. mDNS (pedalboard.local) is paused
+// for the check: it frees its memory, and an mDNS packet arriving at the worst moment crashed the unit on the spare board
+// (out of memory inside mDNS). It is started again right after.
+struct GhMdnsPause {
+  bool on;
+  GhMdnsPause() : on(upMdnsOn) {
+    uint32_t f0 = ESP.getFreeHeap(), b0 = ESP.getMaxAllocHeap();
+    if (on) MDNS.end();
+    Serial.printf("GitHub check: free memory %u KB, largest block %u KB (mDNS paused: %u KB, %u KB)\n", (unsigned)(f0 / 1024), (unsigned)(b0 / 1024),
+                  (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+  }
+  ~GhMdnsPause() { if (on) MDNS.begin("pedalboard"); }
+};
+
 static void ghWebCheck() {                                        // GET /api/fwcheck
+  GhMdnsPause mdnsPause;
   ghIdle = fwKeepAlive;                                           // keeps the LEDs pulsing while it waits
   char err[48] = "";
   String o;

@@ -1,3 +1,3 @@
 #pragma once
 #include "Arduino.h"
-struct MDNSClass { bool begin(const char*){return true;} }; extern MDNSClass MDNS;
+struct MDNSClass { bool on=false; int ends=0; bool begin(const char*){on=true;return true;} void end(){on=false;ends++;} }; extern MDNSClass MDNS;

@@ -20,6 +20,7 @@ void saveConfig();
 void saveNames();
 void applyBrightness();
 void cleanName(char *dst, const char *src);
+void ledTaskStart();                                              // keeps the LEDs breathing while the web server is busy
 // Defined in pedal_github.h (included after this file).
 static uint8_t ghChannel();
 static void ghWebCheck();
@@ -353,8 +354,22 @@ load().then(function(){var h=location.hash.slice(1);show(S.ap?'ne':(/^(ch|se|ne|
 )UPA";
 
 // ---- web page + the little API it talks to
+// The page only changes with the firmware, so the browser may keep it: it is tagged with this build (version + build
+// time) and the browser asks "still this one?" each time. The answer is then a few bytes instead of 23 KB, which is
+// what held the unit up while the page loaded. A new build has a new tag, so the browser never shows a stale page.
+static const char *upEtag() {
+  static char e[48] = "";
+  if (!e[0]) {
+    snprintf(e, sizeof(e), "\"%s-%s-%s\"", FW_VERSION, __DATE__, __TIME__);
+    for (char *p = e; *p; p++) if (*p == ' ') *p = '_';
+  }
+  return e;
+}
+
 static void upSendApp() {                                         // sent in pieces: one 43 KB String would need a free block that low memory can't give
-  upServer.sendHeader("Cache-Control", "no-store");
+  upServer.sendHeader("Cache-Control", "no-cache");               // keep it, but check with the unit before using it
+  upServer.sendHeader("ETag", upEtag());
+  if (upServer.header("If-None-Match") == upEtag()) { upServer.send(304, "text/html", ""); return; }
   upServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   upServer.send(200, "text/html", "");
   upServer.sendContent_P(UP_HEAD);
@@ -554,31 +569,47 @@ static void upHandleUpdateDone() {
   }
 }
 
+// ---- request timing: which request held up the main loop, and how much of that was our handler (building + sending the
+// reply) versus the web server receiving and parsing the request. The server clears uri() once handleClient() returns.
+static char     upReqUri[40] = "";
+static uint32_t upReqMs = 0;
+typedef void (*UpHandler)();
+static void upTimed(UpHandler h) {
+  strncpy(upReqUri, upServer.uri().c_str(), sizeof(upReqUri) - 1); upReqUri[sizeof(upReqUri) - 1] = 0;
+  uint32_t t0 = millis();
+  h();
+  upReqMs = millis() - t0;
+}
+#define UP_T(fn) []() { upTimed(fn); }
+
 // ---- entry points used by the main sketch
 static void updateBegin() {
   memset(&upUi, 0, sizeof(upUi));
   upRestartAt = 0; upForgetAt = 0; upJoinPending = false; upCredsPending = false; upLostSince = 0;
+  ledTaskStart();
   static bool routes = false;
   if (!routes) {
     routes = true;
-    upServer.on("/", upSendApp);
-    upServer.on("/wifi", upSendApp);
-    upServer.on("/fw", upSendApp);
-    upServer.on("/api/state", upHandleState);
-    upServer.on("/api/nets", upHandleNets);
-    upServer.on("/api/names", HTTP_POST, upHandleNames);
-    upServer.on("/api/settings", HTTP_POST, upHandleSettings);
-    upServer.on("/api/colors", HTTP_POST, upHandleColors);
-    upServer.on("/api/assign", HTTP_POST, upHandleAssign);
-    upServer.on("/api/groups", HTTP_POST, upHandleGroups);
-    upServer.on("/save", HTTP_POST, upHandleSave);
-    upServer.on("/forget", HTTP_POST, upHandleForget);
-    upServer.on("/exit", HTTP_POST, upHandleExit);
-    upServer.on("/update", HTTP_POST, upHandleUpdateDone, upHandleUpload);
-    upServer.on("/api/fwcheck", ghWebCheck);
-    upServer.on("/api/fwinstall", HTTP_POST, ghWebInstall);
-    upServer.on("/api/fwchan", HTTP_POST, ghWebChannel);
-    upServer.onNotFound(upHandleNotFound);
+    upServer.on("/", UP_T(upSendApp));
+    upServer.on("/wifi", UP_T(upSendApp));
+    upServer.on("/fw", UP_T(upSendApp));
+    upServer.on("/api/state", UP_T(upHandleState));
+    upServer.on("/api/nets", UP_T(upHandleNets));
+    upServer.on("/api/names", HTTP_POST, UP_T(upHandleNames));
+    upServer.on("/api/settings", HTTP_POST, UP_T(upHandleSettings));
+    upServer.on("/api/colors", HTTP_POST, UP_T(upHandleColors));
+    upServer.on("/api/assign", HTTP_POST, UP_T(upHandleAssign));
+    upServer.on("/api/groups", HTTP_POST, UP_T(upHandleGroups));
+    upServer.on("/save", HTTP_POST, UP_T(upHandleSave));
+    upServer.on("/forget", HTTP_POST, UP_T(upHandleForget));
+    upServer.on("/exit", HTTP_POST, UP_T(upHandleExit));
+    upServer.on("/update", HTTP_POST, UP_T(upHandleUpdateDone), upHandleUpload);
+    upServer.on("/api/fwcheck", UP_T(ghWebCheck));
+    upServer.on("/api/fwinstall", HTTP_POST, UP_T(ghWebInstall));
+    upServer.on("/api/fwchan", HTTP_POST, UP_T(ghWebChannel));
+    upServer.onNotFound(UP_T(upHandleNotFound));
+    static const char *hdrs[] = {"If-None-Match"};                // the server only keeps request headers it is told to
+    upServer.collectHeaders(hdrs, 1);
   }
   static bool evt = false;
   if (!evt) { evt = true; WiFi.onEvent(upWifiEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED); }
@@ -598,10 +629,15 @@ static void updateForget() {                                      // hold-left: 
 static void updateTick() {
   if (upApMode) upDns.processNextRequest();
   uint32_t hc0 = millis();
+  upReqUri[0] = 0; upReqMs = 0;
   upServer.handleClient();
-  if (millis() - hc0 > 300)                                       // the web server held up the main loop (the LEDs freeze while it does)
-    Serial.printf("WebServer: a request took %u ms (%s %s), free memory %u KB, largest block %u KB\n", (unsigned)(millis() - hc0),
-                  upServer.method() == HTTP_POST ? "POST" : "GET", upServer.uri().c_str(), (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+  uint32_t hcMs = millis() - hc0;
+  if (hcMs > 300) {                                               // the web server held up the main loop (the LED task keeps the LEDs going)
+    Serial.printf("WebServer: a request took %u ms (%s %s: reply %u ms, receiving %u ms), LEDs longest pause %u ms, free memory %u KB, largest block %u KB\n",
+                  (unsigned)hcMs, upServer.method() == HTTP_POST ? "POST" : "GET", upReqUri[0] ? upReqUri : "?",
+                  (unsigned)upReqMs, (unsigned)(hcMs - upReqMs), (unsigned)ledMaxGap, (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+    ledMaxGap = 0;
+  }
   uint32_t now = millis();
   if (upForgetAt && (int32_t)(now - upForgetAt) >= 0) { upForgetAt = 0; updateForget(); now = millis(); }
   if (upJoinPending && (int32_t)(now - upJoinAt) >= 0) {

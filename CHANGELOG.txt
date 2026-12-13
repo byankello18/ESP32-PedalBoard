@@ -21,6 +21,18 @@ ESP Pedalboard (Yankello Effects) - Changelog
   installs the update on its own screen (the web server and the secure
   download do not fit in memory together).
 - Update screens and the web page wording were polished.
+- WiFi mode: the LEDs keep breathing while the web page is being sent
+  (sending it over WiFi can take several seconds, and the LEDs used to
+  stop for that long).
+- The browser keeps the web page and only asks the unit whether it is
+  still current, so opening it again sends a few bytes instead of 23 KB.
+  A new firmware build always sends the new page.
+- Checking for updates from the web page no longer runs out of memory:
+  pedalboard.local is paused for the few seconds the check takes.
+- The update download checks the file with the ESP32 core's own SHA-256
+  code (same check, works on newer cores too).
+- Serial "k" command for testing without the buttons (k 1, k 2, k 12
+  [ms]; k on its own shows the menu position and free memory).
 
 1.0.2
 -----
