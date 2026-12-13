@@ -1645,5 +1645,7 @@ void displayTask(void *) {
 }
 
 void displayStart() {
-  xTaskCreatePinnedToCore(displayTask, "display", 10240, NULL, 1, NULL, 0);   // core 0; the Arduino loop runs on core 1
+  // core 0; the Arduino loop runs on core 1. Stack: the most used, measured on the spare over every theme's boot and run
+  // screen, the info pages, the menus and the WiFi / update screens, was 1.7 KB (AURORA boot); 6 KB leaves a wide margin.
+  xTaskCreatePinnedToCore(displayTask, "display", 6144, NULL, 1, NULL, 0);
 }

@@ -32,6 +32,11 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - The answer from GitHub is read in small pieces. Before, it needed one
   4 KB block of free memory, and when there wasn't one the answer came
   back empty and the check had to try again (slower, and it could fail).
+- LEDs are sent about 5 times faster (1 ms instead of 5-6 ms per update,
+  and only the strip that changed is sent). Colours and timing are the
+  same as before.
+- More safety room for updates from GitHub: the part of the firmware that
+  talks to GitHub has more stack (it had only about 1 KB to spare).
 - The update download checks the file with the ESP32 core's own SHA-256
   code (same check, works on newer cores too).
 - Serial "k" command for testing without the buttons (k 1, k 2, k 12

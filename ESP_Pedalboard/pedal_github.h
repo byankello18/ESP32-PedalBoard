@@ -120,12 +120,17 @@ struct GhScan : public Stream {
   size_t total = 0;
   bool   found[4] = {false, false, false, false};
   bool   over = false;                                            // a value was longer than it should be
-  char   val[4][304];
+  // Each value gets just the room its limit in feed() allows (it lives on the loop task's stack while the secure connection,
+  // which needs most of that stack, is open: four 304-byte buffers took 1.2 KB, these take 417 bytes).
+  char   vName[40], vSize[12], vDigest[65], vUrl[300];
+  char  *val[4] = {vName, vSize, vDigest, vUrl};
   int8_t cap = -1;
   size_t capLen = 0;
   uint8_t idx[4] = {0, 0, 0, 0};
   const char *pat[4] = {"\"name\":\"" GH_ASSET_PREFIX, "\"size\":", "\"digest\":\"sha256:", "\"browser_download_url\":\""};
   GhScan() { for (int i = 0; i < 4; i++) val[i][0] = 0; }
+  GhScan(const GhScan &) = delete;                                // val points into this object
+  GhScan &operator=(const GhScan &) = delete;
   int available() override { return 0; }
   int read() override { return -1; }
   int peek() override { return -1; }
@@ -136,7 +141,7 @@ struct GhScan : public Stream {
   void feed(uint8_t c) {
     total++;
     if (cap >= 0) {
-      size_t lim = cap == 0 ? 40 : (cap == 1 ? 12 : (cap == 2 ? 65 : 300));
+      size_t lim = cap == 0 ? sizeof(vName) : (cap == 1 ? sizeof(vSize) : (cap == 2 ? sizeof(vDigest) : sizeof(vUrl)));
       bool stop = (cap == 1) ? !(c >= '0' && c <= '9') : (cap == 2 ? capLen >= 64 : c == '"');
       if (stop) { endCap(); return; }
       if (capLen < lim - 1) val[cap][capLen++] = (char)c; else over = true;

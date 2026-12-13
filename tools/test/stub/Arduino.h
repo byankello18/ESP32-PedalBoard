@@ -45,6 +45,15 @@ typedef void* SemaphoreHandle_t; inline int g_semTaken=0;           // single-th
 inline SemaphoreHandle_t xSemaphoreCreateMutex(){ static int m; return &m; }
 inline int xSemaphoreTake(SemaphoreHandle_t,int){ g_semTaken++; return pdTRUE; }
 inline int xSemaphoreGive(SemaphoreHandle_t){ g_semTaken--; return pdTRUE; }
+#define SET_LOOP_TASK_STACK_SIZE(sz)
+// RMT (the LED strips): counts channel set-ups and frames sent per pin
+typedef struct { uint32_t duration0 : 15; uint32_t level0 : 1; uint32_t duration1 : 15; uint32_t level1 : 1; } rmt_data_t;
+#define RMT_TX_MODE 1
+#define RMT_MEM_NUM_BLOCKS_1 1
+#define RMT_WAIT_FOR_EVER 0xFFFFFFFF
+inline int g_rmtInit=0, g_rmtWrites[64]={0}; inline bool g_rmtFail=false; inline uint32_t g_rmtLastBits=0; inline rmt_data_t g_rmtFirst;
+inline bool rmtInit(int pin,int,int,uint32_t){ if(g_rmtFail) return false; g_rmtInit++; (void)pin; return true; }
+inline bool rmtWrite(int pin,const rmt_data_t*d,size_t n,uint32_t){ if(pin>=0&&pin<64) g_rmtWrites[pin]++; g_rmtLastBits=(uint32_t)n; if(n) g_rmtFirst=d[0]; return true; }
 
 #include <time.h>
 static inline void configTime(long,int,const char*,const char* =nullptr){}

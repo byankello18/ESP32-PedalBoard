@@ -22,6 +22,20 @@ Core stays **3.3.12** (owner's decision after an A/B: 4.0.0 blocked the loop mor
   HTTPC_ERROR_TOO_LESS_RAM: `writeToStream()` mallocs a buffer the size of the answer (3.7 KB) and gives up if the heap,
   fragmented by the open secure connection, has no such block. `ghReadBody()` now reads through a 256-byte stack buffer.
   On the spare after page loads: 10/10 checks, no empty answers, no retries.
+- **Performance review (after dev.25), measured on the spare with a scratch build that counts loop gaps, frame times,
+  stack high-water marks and the lowest free memory:**
+  - LEDs: Adafruit's ESP32 `show()` keeps one RMT channel and re-creates it whenever the pin changes (esp.c), so three
+    strips = three driver tear-downs per frame: 5-6 ms per update (15.8 ms in WiFi mode) plus heap churn. `stripShow()`
+    gives each strip its own channel once and sends the same bytes with the same timing; `pushFrame` sends only strips
+    that changed. Now 1.0 ms (all three), 0.5 ms (one). NOT visually verified: the spare has no LEDs.
+  - Loop task stack: only 1.1 KB of 8 KB left in WiFi mode during the GitHub check (TLS runs on it). Now 10 KB
+    (`SET_LOOP_TASK_STACK_SIZE`, must stay below the types) and `GhScan` buffers sized to their limits (1.2 KB -> 417 B):
+    3.9 KB left. Display task stack 10 KB -> 6 KB (most used: 1.7 KB, AURORA boot). Lowest free memory in WiFi mode
+    unchanged (40 -> 41 KB); 3/3 checks passed.
+  - Display: animation speed is limited by the 40 MHz SPI link (waves: full-width strip every frame); AURORA (7 fps) also
+    spends ~80 ms per frame on maths. Left as is: a faster SPI clock depends on the display wiring and the spare has no
+    screen; speeding up AURORA pixel-identically means overlapping maths with sending (bigger change).
+  - Footswitch -> rack: the rack string goes out before the LEDs and the screen; loop runs ~3,900 times a second.
 - **GitHub's limit:** 60 requests/hour per network without sign-in. Heavy testing uses it up; Check then shows
   "GITHUB ANSWERED 403" for up to an hour. Not a firmware fault.
 - **Web install button verified end to end on the spare**: check -> install -> restart -> download -> SHA-256 -> boots

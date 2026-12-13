@@ -207,6 +207,12 @@ struct UiState {
   volatile bool     en[2];               // button enabled?
 };
 
+// The loop task's stack (core default 8 KB). The secure connection to GitHub (check / download) runs on it; measured on the
+// spare board in WiFi mode only ~1.1 KB of the 8 KB was left at the deepest point. 10 KB leaves room if GitHub's certificate
+// chain changes. (The display task's stack went from 10 KB to 6 KB in the same change, so memory overall still goes up.)
+// This macro defines a function, so it must stay below the types (the IDE puts its generated prototypes before the first function).
+SET_LOOP_TASK_STACK_SIZE(10 * 1024);
+
 // Brightness steps (shown as 1..7; raw LED value 0..255)
 #define N_BRIGHT 7
 const uint8_t BRIGHT_STEPS[N_BRIGHT] = {10, 25, 40, 60, 100, 160, 255};
@@ -682,10 +688,38 @@ uint32_t bootLed(float row, float col) {
                                   (uint8_t)(b > 255 ? 255 : (b < 0 ? 0 : b)));
 }
 
-void pushFrame(const uint32_t *frame) {              // sends a frame to the LEDs only if something changed
-  bool changed = !frameValid;
-  for (uint8_t i = 0; i < NUM_SW + 2; i++) if (frame[i] != lastFrame[i]) changed = true;
-  if (!changed) return;
+// Sending to the LED strips. Adafruit's show() keeps ONE RMT channel and moves it from pin to pin, freeing and creating the
+// driver every time the pin changes: with three strips that is three times per frame, 5-6 ms per frame (up to 16 ms in WiFi
+// mode) and constant memory churn while the secure connection to GitHub needs every block (measured on the spare board).
+// Here each strip gets its own channel once and keeps it; the bits sent are exactly what show() sends (same pixel buffer,
+// same 800 kHz timing). If a channel can't be set up, that strip falls back to the library's show().
+static rmt_data_t ledSym[12 * 24];                   // longest strip: 12 pixels x 24 bits
+static bool ledRmt[3] = {false, false, false};
+static bool ledRmtFail[3] = {false, false, false};
+static void stripShow(Adafruit_NeoPixel &s, uint8_t pin, uint8_t k) {
+  if (!ledRmt[k] && !ledRmtFail[k]) {
+    if (rmtInit(pin, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000)) ledRmt[k] = true;   // 10 MHz: 0.1 us per tick
+    else { ledRmtFail[k] = true; Serial.printf("LEDs: no RMT channel for pin %u, using the library\n", pin); }
+  }
+  if (!ledRmt[k]) { s.show(); return; }
+  const uint8_t *p = s.getPixels();
+  uint32_t nb = (uint32_t)s.numPixels() * 3, i = 0;
+  if (nb > 12 * 3) nb = 12 * 3;
+  for (uint32_t b = 0; b < nb; b++) {
+    for (int bit = 7; bit >= 0; bit--, i++) {        // 1 = 0.8 us high, 0.4 us low; 0 = 0.4 us high, 0.8 us low (as the library)
+      bool one = (p[b] >> bit) & 1;
+      ledSym[i].level0 = 1; ledSym[i].duration0 = one ? 8 : 4;
+      ledSym[i].level1 = 0; ledSym[i].duration1 = one ? 4 : 8;
+    }
+  }
+  rmtWrite(pin, ledSym, nb * 8, RMT_WAIT_FOR_EVER);
+}
+
+void pushFrame(const uint32_t *frame) {              // sends a frame to the LEDs only if something changed, and only the strips that changed
+  bool chR = !frameValid, chL = !frameValid, chB = !frameValid;
+  for (uint8_t i = 0; i < 12; i++) { if (frame[i] != lastFrame[i]) chR = true; if (frame[12 + i] != lastFrame[12 + i]) chL = true; }
+  if (frame[NUM_SW] != lastFrame[NUM_SW] || frame[NUM_SW + 1] != lastFrame[NUM_SW + 1]) chB = true;
+  if (!chR && !chL && !chB) return;
   for (uint8_t i = 0; i < NUM_SW + 2; i++) lastFrame[i] = frame[i];
   frameValid = true;
   for (uint8_t i = 0; i < 12; i++) {
@@ -694,9 +728,9 @@ void pushFrame(const uint32_t *frame) {              // sends a frame to the LED
   }
   stripBtn.setPixelColor(0, frame[NUM_SW]);          // chain order is fixed by the wiring (J6 then J7)
   stripBtn.setPixelColor(1, frame[NUM_SW + 1]);
-  stripRight.show();
-  stripLeft.show();
-  stripBtn.show();
+  if (chR) stripShow(stripRight, PIN_LED_RIGHT, 0);
+  if (chL) stripShow(stripLeft, PIN_LED_LEFT, 1);
+  if (chB) stripShow(stripBtn, PIN_LED_BTN, 2);
 }
 
 // WiFi mode: the main loop can wait seconds on the network while the web server sends the page, so a small task keeps
@@ -1174,7 +1208,7 @@ void setup() {
   stripLeft.begin();
   stripBtn.begin();
   stripRight.clear(); stripLeft.clear(); stripBtn.clear();   // start dark, whatever the data lines did at power-up
-  stripRight.show();  stripLeft.show();  stripBtn.show();
+  stripShow(stripRight, PIN_LED_RIGHT, 0); stripShow(stripLeft, PIN_LED_LEFT, 1); stripShow(stripBtn, PIN_LED_BTN, 2);
   applyBrightness();
   initLayout();
 

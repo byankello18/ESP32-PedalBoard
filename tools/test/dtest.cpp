@@ -129,6 +129,15 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   CHECK(stripRight.px[0]==0);                                               // switch 1 unassigned -> dark
   cfg.idleColor=0; frameValid=false; run(20); CHECK(stripRight.px[2]==Adafruit_NeoPixel::Color(8,0,0));   // red idle
   cfg.idleColor=PAL_BLUE; cfg.idleGlow=0;
+  // LED output: each strip set up once and kept; only the strip that changed is sent; bits timed like the library
+  run(20); CHECK(g_rmtInit==3);
+  { int wR=g_rmtWrites[PIN_LED_RIGHT], wL=g_rmtWrites[PIN_LED_LEFT], wB=g_rmtWrites[PIN_LED_BTN];
+    tap(3); run(5);
+    CHECK(g_rmtWrites[PIN_LED_RIGHT]>wR && g_rmtWrites[PIN_LED_LEFT]==wL && g_rmtWrites[PIN_LED_BTN]==wB && g_rmtInit==3);
+    CHECK(g_rmtLastBits==12*24);
+    uint8_t first=stripRight.raw[0]; bool one=(first>>7)&1;
+    CHECK(g_rmtFirst.level0==1 && g_rmtFirst.level1==0 && g_rmtFirst.duration0==(one?8u:4u) && g_rmtFirst.duration1==(one?4u:8u));
+    tap(3); run(5); }
   // MIDI ignored in a menu, works in run
   { uint32_t pc0=ui.pressCount, ns=ui.nameSeq; Serial1.feedb({0xC0,10,0xC0,100}); run(10); CHECK(Str[9]=='1');
     CHECK(ui.pressCount==pc0+1 && ui.nameSeq==ns+1 && ui.nameCh==100);                    // MIDI jumps the animation like a footswitch
