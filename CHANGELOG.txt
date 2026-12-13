@@ -29,6 +29,9 @@ ESP Pedalboard (Yankello Effects) - Changelog
   A new firmware build always sends the new page.
 - Checking for updates from the web page no longer runs out of memory:
   pedalboard.local is paused for the few seconds the check takes.
+- The answer from GitHub is read in small pieces. Before, it needed one
+  4 KB block of free memory, and when there wasn't one the answer came
+  back empty and the check had to try again (slower, and it could fail).
 - The update download checks the file with the ESP32 core's own SHA-256
   code (same check, works on newer cores too).
 - Serial "k" command for testing without the buttons (k 1, k 2, k 12

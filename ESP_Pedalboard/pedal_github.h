@@ -168,6 +168,37 @@ static int ghGet(NetworkClientSecure &cl, HTTPClient &http, const char *url, boo
   return code;
 }
 
+// Read an answer of known length into 'dst' through a small buffer on the stack. HTTPClient's writeToStream() first asks for one
+// free block the size of the answer (up to 4 KB); with the secure connection open that block is sometimes not there, and it then
+// returns -8 (too little RAM) without reading a byte. Seen on the spare board: "0 bytes, size announced 3771, read result -8".
+// Returns the bytes read, or a negative HTTPClient error.
+static int ghReadBody(HTTPClient &http, int sz, Stream &dst) {
+  if (sz <= 0) return http.writeToStream(&dst);                   // no length announced (chunked): HTTPClient decodes it
+  NetworkClient *st = http.getStreamPtr();
+  if (!st) return -4;                                             // HTTPC_ERROR_NOT_CONNECTED
+  uint8_t b[256];
+  int got = 0;
+  uint32_t last = millis();
+  while (got < sz) {
+    int a = st->available();
+    if (a <= 0) {
+      if (!st->connected()) return got ? got : -5;                // HTTPC_ERROR_CONNECTION_LOST
+      if (millis() - last > (uint32_t)GH_NET_TIMEOUT * 1000) return got ? got : -11;   // HTTPC_ERROR_READ_TIMEOUT
+      if (ghIdle) ghIdle();
+      delay(2);
+      continue;
+    }
+    size_t want = (size_t)a < sizeof(b) ? (size_t)a : sizeof(b);
+    if (want > (size_t)(sz - got)) want = (size_t)(sz - got);
+    int r = (int)st->readBytes(b, want);
+    if (r <= 0) continue;
+    dst.write(b, (size_t)r);
+    got += r;
+    last = millis();
+  }
+  return got;
+}
+
 // ---- ask GitHub for the newest firmware on a channel
 static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   memset(&out, 0, sizeof(out));
@@ -190,14 +221,15 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   int sz = http.getSize();
   if (sz > GH_MAX_JSON) { http.end(); snprintf(err, en, "ANSWER FROM GITHUB TOO LARGE"); return false; }
   GhScan sc;                                                      // read as it arrives: no block of memory the size of the answer is needed
-  http.writeToStream(&sc);
+  int wr = ghReadBody(http, sz, sc);                              // bytes, or a negative HTTPClient error (e.g. -5 connection lost)
   http.end();
   int gotLen = (int)sc.total;
 
   if (!sc.found[0]) {
     snprintf(err, en, "NO FIRMWARE FILE IN THAT RELEASE");
     snprintf(ghDetail, sizeof(ghDetail), "GOT %d OF %d BYTES", gotLen, sz);       // a short answer means it was cut off on the way
-    Serial.printf("GitHub: no firmware file in the answer (%d bytes, size announced %d)\n", gotLen, sz);
+    Serial.printf("GitHub: no firmware file in the answer (%d bytes, size announced %d, read result %d), free memory %u KB, largest block %u KB\n", gotLen, sz, wr,
+                  (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
     return false;
   }
   if (!sc.found[3]) { snprintf(err, en, "UNEXPECTED ANSWER FROM GITHUB"); return false; }

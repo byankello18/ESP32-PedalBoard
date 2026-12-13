@@ -405,6 +405,10 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
     // one dropped connection is retried automatically
     gm.apiBody=rel("1.1.1",data.size(),shaHex(data)); gm.tlsFailN=1; gm.apiCalls=0; uiGo(UI_SETTINGS,9); run(60); right(); run(400); CHECK(fwUi.state==FW_AVAIL && gm.tlsFailN==0); left();
     gm.tlsFailN=2; uiGo(UI_SETTINGS,9); run(60); right(); run(400); CHECK(fwUi.state==FW_ERR && strstr(fwUi.msg,"SECURE")); gm.tlsFailN=0; right();
+    // the release answer cut off on the way: reported with how much arrived, checked once more, then shown as an error
+    gm.apiDropAfter=0; gm.apiCalls=0; uiGo(UI_SETTINGS,9); run(60); right(); run(4000); CHECK(fwUi.state==FW_ERR && strstr(fwUi.msg,"NO FIRMWARE FILE") && gm.apiCalls==2);
+    { char want[40]; snprintf(want,sizeof want,"GOT 0 OF %d BYTES",(int)gm.apiBody.size()); CHECK(!strcmp(ghDetail,want)); }
+    gm.apiDropAfter=-1; right();
     gm.apiBody=rel("1.1.1",50,""); uiGo(UI_SETTINGS,9); run(60); right(); run(300); CHECK(fwUi.state==FW_ERR && strstr(fwUi.msg,"FILE SIZE"));
     gm.apiBody=rel("1.1.1",data.size(),shaHex(data));
     // DNS cannot find GitHub / the secure connection is refused: the reason is shown under the message

@@ -18,6 +18,12 @@ Core stays **3.3.12** (owner's decision after an A/B: 4.0.0 blocked the loop mor
   stops mDNS for the check (frees ~6 KB, largest block back to 47 KB): 4/4 and 6/6 checks passed.
   The LED task is paused during GitHub work (`ledHold`) and is NOT started at power-up: with it running alongside the
   secure connection, 1 of 4 checks worked, and the restart-and-install download failed (0x4290, memory).
+- **Empty first answer from GitHub (seen on dev.23, 1-2 checks in 5): fixed after dev.23.** Logged read result -8 =
+  HTTPC_ERROR_TOO_LESS_RAM: `writeToStream()` mallocs a buffer the size of the answer (3.7 KB) and gives up if the heap,
+  fragmented by the open secure connection, has no such block. `ghReadBody()` now reads through a 256-byte stack buffer.
+  On the spare after page loads: 10/10 checks, no empty answers, no retries.
+- **GitHub's limit:** 60 requests/hour per network without sign-in. Heavy testing uses it up; Check then shows
+  "GITHUB ANSWERED 403" for up to an hour. Not a firmware fault.
 - **Web install button verified end to end on the spare**: check -> install -> restart -> download -> SHA-256 -> boots
   `1.1.0-dev.22`.
 - Test aid: Serial `k 1|2|12 [ms]` presses buttons (also works in WiFi/update mode, where other commands are refused).
