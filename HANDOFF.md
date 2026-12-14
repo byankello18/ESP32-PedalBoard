@@ -1,6 +1,43 @@
-# Handoff notes (written 2026-12-13, end of a long session; spare-board session added below)
+# Handoff notes (updated 2026-12-14; read "Where things stand" first)
 
-## Spare-board session, 2026-12-13 (read this first, it supersedes "Open problem" below)
+## Where things stand (2026-12-14)
+- **`dev` = 1.1.0-dev.27** (commit c4e8ce4), built and offline-tested green on GitHub. It is on the owner's real board
+  and working: they installed it with the unit's own CHECK (dev.25 -> dev.26 -> dev.27) and confirmed the MIDI fix.
+- `main` is still v1.0.2. **Nothing goes to `main` until the owner says so.**
+- The owner is now testing on a different computer with the board in its real location (with the rack and the MC6), plugged
+  in over USB. The previous session's spare board and its scratch test scripts stayed on the other computer: there is
+  no spare here, so anything tested on hardware is tested on the owner's only board. Ask before flashing it over USB;
+  prefer updates the normal way (dev release + CHECK), and reading Serial (115200, Newline) is always fine.
+- dev.23-27 in short: LED task + ETag in WiFi mode (page-load freeze fixed), mDNS paused during GitHub checks, GitHub
+  answer read through a small buffer (empty-answer fix), LEDs one RMT channel per strip (5x faster), loop stack 10 KB,
+  MIDI preset bursts shown once at their end (`viewStr`/`midiShow`, MIDI_SETTLE_MS 150). Details below and in CHANGELOG.
+
+### Pre-release checklist (agreed with the owner; none of it done yet)
+On the real board, with Serial open where useful:
+1. Web page Install button (restart -> install with no confirm -> boots new version). Only verified on the spare so far.
+2. Web page: every tab, save on each (names, colours, settings, assignments, groups), backup + restore. LEDs must keep
+   pulsing while pages load and the board must not freeze. Reopening the page should be quick (304).
+3. A long normal session: footswitches, exclusion groups, MC6 presets (including all-off), pages, themes. Check the LEDs
+   look exactly as before (the LED driver changed in dev.26; the spare had no LEDs).
+4. Power off/on a few times: settings, names, colours kept; boot animation right.
+5. Settings > CHECK with nothing new: "up to date", left button cancels cleanly.
+Then the release, only when the owner says go: merge `dev` into `main` (check how `build.yml` stamps and releases a
+stable version first), confirm build + tests pass and v1.1.0 is published, then on the board switch the channel to
+Stable and CHECK: it should offer 1.1.0 as SWITCH and install it. Boards still on 1.0.2 or older have no update checker:
+they update with the file upload on their old web page (test that path on a board with 1.0.2 when one is available).
+
+### How the last session worked (tools)
+- Board build for checking compiles: arduino-cli with core esp32:esp32@3.3.12, fqbn
+  `esp32:esp32:esp32:PartitionScheme=min_spiffs`, Adafruit NeoPixel 1.16.0, GFX Library for Arduino 1.7.0.
+- Flashing a release .bin over USB: esptool, `boot_app0.bin` at 0xe000 and the app at 0x10000.
+- Serial capture with DTR/RTS held low (opening the port then does not reset the board). Serial `k 1|2|12 [ms]` presses
+  the buttons, bare `k` prints free memory / largest block / LED task stack; `p` prints status.
+- Measurements came from a scratch copy of the firmware with extra counters (loop gaps, LED show time, frame time, stack
+  high-water marks) added by script; never commit those.
+- GitHub Actions logs need sign-in; anonymous API calls can read run status and annotations. 60 API calls/hour/IP.
+- Pushing from Windows: git with `-c credential.gitHubAuthModes=device` (device-code sign-in). Commit messages via `-F file`.
+
+## Spare-board session, 2026-12-13 (history; it supersedes "Open problem" below)
 A spare ESP32 (same module, no screen/buttons/LEDs, CP210x on COM4) was used to test without touching the owner's board.
 Core stays **3.3.12** (owner's decision after an A/B: 4.0.0 blocked the loop more, 28 s vs 10 s over 60 requests).
 - **Freeze while the page loads: cause found.** `upServer.handleClient()` blocks while our handler *sends the reply*
@@ -44,8 +81,7 @@ Core stays **3.3.12** (owner's decision after an A/B: 4.0.0 blocked the loop mor
   Menu path to WiFi mode from boot: `k 12`, `k 1`, `k 1`, `k 2` (Settings), 8 x `k 1`, `k 2`.
 - An endless repeated Serial line was seen once on a 4.0.0 build; never reproduced on 3.3.12 or 4.0.0 since.
 - `dev` is both a branch and a tag name: use `git switch dev` / `refs/heads/dev`, not `git checkout dev`.
-- Offline tests were updated (stubs: SHA2Builder, headers, semaphores, mDNS end) but have NOT been run yet: no g++ here.
-  `.github/workflows/test.yml` runs them on GitHub for any branch.
+- Offline tests run on GitHub (`.github/workflows/test.yml`, any branch) and pass on dev.27.
 
 Read this first. It says where the project stands, what has been tried, and how the owner wants to work.
 
@@ -63,9 +99,7 @@ GFX Library for Arduino 1.7.0. GitHub account: byankello18. Repo: byankello18/ES
   `1.1.0-dev.<run number>`, and replace one rolling pre-release tagged `dev`. Pushing to `dev` therefore replaces the dev release:
   do not push while the owner is installing from it. Put `[skip ci]` in a commit message for notes-only commits.
 - Dev builds default to the Dev channel; stable builds to Stable. Same version number on the other channel is offered as SWITCH.
-- The newest dev build at the time of writing is **dev.22**. Its firmware is what to test next.
-- The owner's board was reverted to 1.0.0 (their own USB build) after dev.19-21 misbehaved. To get dev.22 on it: upload the
-  .bin on the 1.0.0 web page (Firmware tab), or flash over USB.
+- The newest dev build is **dev.27**, and it is on the owner's board (see "Where things stand").
 
 ## What 1.1.0 adds (summary; see CHANGELOG.txt and `git log be24853..HEAD`)
 - Settings > CHECK FOR UPDATES on the unit (join saved WiFi, ask GitHub, show current -> new, left button cancels, right installs,
@@ -78,12 +112,12 @@ GFX Library for Arduino 1.7.0. GitHub account: byankello18. Repo: byankello18/ES
 - Update screens redraw only changed rows (`fwRow`/`fwBarC`, hash cache). WiFi power saving is off during updates.
 
 ## What has actually been verified on the real board
-Worked: installing from the unit's own screen (several builds in a row), manual .bin upload, flicker "better" after
-`WiFi.setSleep(false)`.
-NOT verified: the web page since the dev.16 breakage was fixed; the web install button (restart + install); whether the
-board freezes while the page loads (see below); dev.22 as a whole.
+Worked: installing from the unit's own screen (many builds in a row, up to dev.27), manual .bin upload, flicker "better"
+after `WiFi.setSleep(false)`, dev.25 in normal use, the dev.27 MIDI preset fix with the MC6.
+NOT verified on the real board: the web install button (restart + install); the full web page and freeze behaviour since
+dev.23; the LED look after the dev.26 driver change over a long session. See the pre-release checklist.
 
-## Open problem: the board freezes while the web page loads
+## Solved (dev.23): the board froze while the web page loads (kept for history)
 On dev.20 the LEDs stopped pulsing for minutes while the owner opened the web page (WiFi mode). The main loop was blocked.
 Cause unknown. It started around the 1.1.0 dev builds; the page also felt "slow to start" on dev.6/dev.7. dev.22 prints
 `WebServer: a request took N ms (METHOD /uri), free memory ..., largest block ...` to Serial when a request blocks over 300 ms,
