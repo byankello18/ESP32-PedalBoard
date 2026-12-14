@@ -1,6 +1,30 @@
 # Handoff notes (updated 2026-12-14; read "Where things stand" first)
 
-## Where things stand (2026-12-14)
+## Checklist session, 2026-12-14 (owner's computer, real board on COM5; newest first)
+- **Board runs 1.1.0-dev.29** (installed with the unit's own CHECK, 10:27). dev.28 = dev.27 + library pin
+  (NeoPixel 1.16.0, GFX 1.7.0 in `build.yml`; same versions dev.27 was built with). dev.29 = quick boot fix below.
+- Checklist so far, on the real board with Serial logged:
+  - 5 CHECK with nothing new: passed ("up to date", left button cancel clean).
+  - 2 Web page: passed. First page send 3.7 s with LEDs' longest pause 19 ms; reload quick (no slow request logged);
+    web GitHub check 2.5-2.7 s, mDNS paused, 89-90 KB free / 47 KB block; saves on every tab, backup, restore all OK.
+  - 4 Power off/on: passed (owner, during normal use).
+  - 1 Web Install button: **FAILED on dev.27 with the UFO theme**: `SSL - MEMORY ALLOCATION FAILED`, free 76 KB,
+    largest block 33 KB, twice. Cause: after the web install restart, `fwAutoBoot()` started the download while the
+    display task played the full boot show, and the UFO show bakes the 25 KB `ufoBig` first. CHECK from the menu is not
+    affected (it starts long after the show freed the saucer); the spare passed because it was not on UFO, and the
+    offline test called `fwAutoBoot()` directly, never running the display task's boot.
+    Fixed in dev.29: `bootStart()` reads the request first (`fwAutoTake()`), sets `fwQuickBoot`, and the display task
+    skips the boot show; no LED light show either (owner's request: a clean boot straight into the update screens).
+    NOT yet verified on the board: the restart into the update is done by the RUNNING firmware, so the fix only shows
+    on a web install made FROM dev.29 or later. Test: on dev.29, UFO theme, web install of dev.30.
+  - 3 Long normal session: not done yet; do it on the build that becomes 1.1.0.
+- Tools on this computer: Git for Windows installed with winget (not on PATH in the agent's shell: use
+  `C:\Program Files\Git\cmd\git.exe`); clone needs `core.longpaths` (long working folder). Board = CP210x on COM5.
+  Serial logged with .NET SerialPort, DTR/RTS low (no reset on open); script not in the repo.
+  The ESP32 boot ROM's first line always shows as garbage at 115200; once a "GitHub DEV: running" line also arrived
+  garbled at its start while WiFi came up (seen once, harmless so far).
+
+## Where things stand (before the checklist session above)
 - **`dev` = 1.1.0-dev.27** (commit c4e8ce4), built and offline-tested green on GitHub. It is on the owner's real board
   and working: they installed it with the unit's own CHECK (dev.25 -> dev.26 -> dev.27) and confirmed the MIDI fix.
 - `main` is still v1.0.2. **Nothing goes to `main` until the owner says so.**
