@@ -1,6 +1,13 @@
 # Handoff notes (updated 2026-12-14; read "Where things stand" first)
 
 ## Checklist session, 2026-12-14 (owner's computer, real board on COM5; newest first)
+- **1.1.0 RELEASED to main on the owner's go** (main fast-forwarded to dev a6eeb28 = the code of dev.34; main had
+  nothing dev lacked). Board runs dev.34, installed with CHECK driven over Serial; the owner played on dev.33/dev.34
+  (log clean: every footswitch press and MC6 preset sent once, memory steady at 156 KB free / 47 KB block). Item 3 was
+  shorter sessions, accepted by the owner. Next on the board: Stable channel + CHECK should offer 1.1.0 as a SWITCH.
+- **What went into 1.1.0 after the checklist started** (all on the real board): the MIDI auto-send; the new CHAIN page
+  with named groups and a tuner channel; group names in the unit's Exclusion groups menu; the tuner pulse starting
+  smoothly. See CHANGELOG.txt and the design notes below.
 - **MIDI auto-send (owner's request, in 1.1.0, always on, no setting).** A burst of PCs is sent to the rack once when
   MIDI_SETTLE_MS (150 ms, owner's choice; same constant as the screen) passes with no change (`midiSettle`). PC 100 still
   sends at once; a footswitch press still sends everything. Staging was never deliberate: PC 100 was only there to send
@@ -12,21 +19,22 @@
   - Preset name from the MC6, optional: the MC6 sends the name as SysEx text; if present, the board shows it in place of
     the "MIDI" toast, otherwise nothing changes. Needs a SysEx parser (the board drops SysEx today); check the MC6 Pro's
     custom SysEx support and length limit in Morningstar's manual first. Owner wants the names on the MC6, not the board.
-  - BUILT for 1.1.0 (dev.33, owner's call): the CHAIN page below, group names ("gnames"), tuner channel ("tuner", 0 =
-    none), LED pulse in renderLedsNow. Layout: 1 row up to 4 tiles, 2 rows up to 10, 3 up to 15, else 4; each row spread
-    right to left; names F_SM (XS when small) under the cable's line. Unit menu has no setting for either (web page only).
-  - New CHAIN page (owner picked design "C, bypass view" from mockups): every named pedal in channel order, two rows
-    of tiles on one cable, IN at the BOTTOM RIGHT, AMP at the TOP LEFT, both rows read right to left like a real board
-    (owner's change); pedals that are on are lit (outlined in the ON colour) and the cable
-    goes into them, pedals that are off are dimmed and the cable runs over them. Each exclusion group is ONE tile at its
-    lowest channel: off = the group's name, dimmed; on = the name of the member that is on, lit, with its channel; a bar
-    in the group's colour (GRP_RGB) marks group tiles. Needs group names (new, set on the web page, saved like chName).
-    The tuner is left out of the chain: a new "tuner channel" setting (none by default); when it is on, the CHAIN page
-    only (owner: not the other pages) shows the chain greyed out (lit tiles and cable in a dark version of the ON colour, text grey) with a
-    full-width band in the ON colour across the middle saying "TUNER · MUTED" in dark text (owner picked this, "tuner 2",
-    from four options). On EVERY page, while the tuner is on, the footswitch LEDs of the pedals that were on pulse
-    ("on hold"). The
-    board cannot hear the guitar, so it is a status screen only. Offline screenshot test like the current page.
+  - BUILT in 1.1.0 (owner's call), as it is now in display.h (drawChainPage / chainSlots) and renderLedsNow. Every
+    owner decision below came from mockups or from looking at test builds on the real board:
+    - CHAIN page: every named pedal is a tile on one cable, IN at the BOTTOM RIGHT, AMP at the TOP LEFT, every row read
+      right to left. On = outlined in the ON colour, the cable goes into it; off = dimmed, the cable runs over it. The
+      cable runs along the TOP of each row so it never crosses a name. No channel numbers (owner): names take two lines
+      when needed (F_SM, else F_XS, else shortened). Unnamed channels only show while on ("CH 7"). Layout: 1 row up to 4
+      tiles, 2 up to 10, 3 up to 15, else 4; each row spread over the full width.
+    - Exclusion group = ONE tile. A member on: that pedal, at its OWN place in the chain (owner: order must be faithful).
+      All off: the group's name ("GROUP n" if unnamed), dimmed, at the MEDIAN member's place ("where most of them are",
+      owner). A bar in the group's colour (GRP_RGB) at the bottom of the tile. Group names: web page, key "gnames",
+      in backup/restore, also shown in the unit's Exclusion groups list and editor title.
+    - Tuner channel: web page Settings, key "tuner" (0 = none). Left out of the chain. While on: the CHAIN page only
+      shows the chain greyed out with a band in the ON colour, "TUNER . MUTED" in dark text (owner picked "tuner 2" of
+      four); on EVERY page the LEDs of the pedals that are on pulse (1.6 s, down to 12 %), starting at full brightness
+      when the tuner goes on (dev.33 started mid-wave and could jump: owner saw it, fixed in dev.34). The tuner's own
+      LED stays steady. The board cannot hear the guitar: status only.
   - Back burner: show the DD500's delay time. The board has its own MIDI cable from the MC6, so it cannot read the
     DD500; it could only show what the MC6 sends (clock/tempo or CCs on the DD500's channel), not the pedal's real value.
 - Owner's view on releases: the notes are written for someone coming from the last stable build (1.0.2); fixes to
@@ -48,8 +56,8 @@
   esptool 5.3.1: boot_app0 at 0xe000, app at 0x10000 (settings kept). First core compile ~20 min (antivirus).
 - Driving the menus from Serial in CUSTOM mode: `k 12`, 4 x `k 1` (SETTINGS), `k 2`, 8 x `k 1` (WIFI MODE), `k 2`.
   The path further down assumes 1 to 1 mode, where the menu skips the two greyed rows.
-- **Board runs test build 1.1.0-dev.31-tC** (flashed over USB = the MIDI auto-send commit; put an official dev build on it
-  with CHECK before item 3). Earlier today: dev.29 via CHECK, dev.30 and dev.31 via the web install. dev.28 = dev.27 + library pin
+- Builds today: dev.29 via CHECK, dev.30 and dev.31 via the web install, dev.32-34 via CHECK; test builds C-H flashed
+  over USB in between (with the owner's OK). dev.28 = dev.27 + library pin
   (NeoPixel 1.16.0, GFX 1.7.0 in `build.yml`; same versions dev.27 was built with). dev.29 = quick boot fix below.
 - Checklist so far, on the real board with Serial logged:
   - 5 CHECK with nothing new: passed ("up to date", left button cancel clean).
@@ -63,9 +71,8 @@
     offline test called `fwAutoBoot()` directly, never running the display task's boot.
     Fixed in dev.29: `bootStart()` reads the request first (`fwAutoTake()`), sets `fwQuickBoot`, and the display task
     skips the boot show; no LED light show either (owner's request: a clean boot straight into the update screens).
-    NOT yet verified on the board: the restart into the update is done by the RUNNING firmware, so the fix only shows
-    on a web install made FROM dev.29 or later. Test: on dev.29, UFO theme, web install of dev.30.
-  - 3 Long normal session: not done yet; do it on the build that becomes 1.1.0.
+    Verified on the board: web installs dev.29 -> dev.30 (UFO theme) and a test build -> dev.31 both worked.
+  - 3 Normal sessions: on dev.33 and dev.34, logs clean (see the top of this section); the owner accepted them.
 - Tools on this computer: Git for Windows installed with winget (not on PATH in the agent's shell: use
   `C:\Program Files\Git\cmd\git.exe`); clone needs `core.longpaths` (long working folder). Board = CP210x on COM5.
   Serial logged with .NET SerialPort, DTR/RTS low (no reset on open); script not in the repo.
