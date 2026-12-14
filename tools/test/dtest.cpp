@@ -247,7 +247,36 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   for(int c=0;c<24;c++) chName[c][0]=0; uiBump(); tick(2); shot("p_pedals_empty.ppm");
   { const char *nm[24]={"TS808","BIG MUFF","COMPRESSOR","DELAY","REVERB","WAH","CHORUS","FUZZ FACE","OCTAVER","PHASER","BOOST","TREMOLO","FLANGER","RAT","KLON","LOOPER","TUNER","VOLUME","DRIVE","WWWWWWWWWWWW","","","","LAST ONE"}; for(int c=0;c<24;c++) strcpy(chName[c],nm[c]); }
   uiBump(); tick(2);
-  left(); CHECK(ui.page==PAGE_CHAIN); tick(2); shot("p_chain_names.ppm"); right(); CHECK(ui.page==PAGE_PEDALS);
+  left(); CHECK(ui.page==PAGE_CHAIN); tick(2); shot("p_chain_names.ppm");
+  { // CHAIN page: an exclusion group is one tile, the tuner is left out; tuner on = chain on hold + the LEDs of what is on pulse
+    uint32_t sg[NUM_GROUPS]; memcpy(sg,cfg.groups,sizeof(sg)); uint32_t so=ui.runOn; char sv[NUM_CH]; memcpy(sv,viewStr,NUM_CH); char ss[NUM_CH]; memcpy(ss,Str,NUM_CH);
+    memset(cfg.groups,0,sizeof(cfg.groups)); cfg.groups[3]=(1u<<15)|(1u<<16)|(1u<<17)|(1u<<18); strcpy(grpName[3],"MOD"); tunerCh=17;   // channel 17 = "TUNER"
+    static ChainSlot s[NUM_CH]; ui.runOn=0; int n=chainSlots(s);
+    CHECK(n==18 && s[15].grp==3 && !s[15].on && !strcmp(s[15].name,"MOD") && !strcmp(s[16].name,"WWWWWWWWWWWW") && !strcmp(s[17].name,"LAST ONE"));
+    ui.runOn=1u<<17; n=chainSlots(s); CHECK(n==18 && s[15].on && !strcmp(s[15].name,"VOLUME"));
+    { uint32_t g3=cfg.groups[3]; cfg.groups[3]=0; cfg.groups[1]=(1u<<0)|(1u<<8)|(1u<<9)|(1u<<10); ui.runOn=0;   // like the owner's group 2 (1 9 10 11):
+      n=chainSlots(s); CHECK(!strcmp(s[0].name,"BIG MUFF") && s[7].grp==1 && s[6].grp<0);                   // all off: the tile sits at 9, where most of it is
+      ui.runOn=1u<<0; n=chainSlots(s); CHECK(s[0].grp==1 && s[0].on && !strcmp(s[0].name,"TS808") && !strcmp(s[1].name,"BIG MUFF"));   // channel 1 on: at 1
+      ui.runOn=1u<<10; n=chainSlots(s); CHECK(s[7].grp==1 && !strcmp(s[7].name,"BOOST") && !strcmp(s[6].name,"FUZZ FACE")); // channel 11 on: at 11, after 8
+      cfg.groups[1]=0; cfg.groups[3]=g3; }
+    grpName[3][0]=0; ui.runOn=0; n=chainSlots(s); CHECK(!strcmp(s[15].name,"GROUP 4"));
+    ui.runOn=1u<<21; n=chainSlots(s); CHECK(n==19 && !strcmp(s[17].name,"CH 22") && s[17].on);                // unnamed: only while on
+    strcpy(grpName[3],"MOD"); ui.runOn=(1u<<0)|(1u<<4)|(1u<<17)|(1u<<23); uiBump(); tick(2); shot("p_chain_groups.ppm");
+    viewStr[16]='1'; ui.runOn|=1u<<16; CHECK(tunerOn()); uiBump(); tick(2); shot("p_chain_tuner.ppm");
+    viewStr[16]=sv[16]; memset(cfg.groups,0,sizeof(cfg.groups)); tunerCh=0; ui.runOn=0x00F0F0; uiBump(); tick(2); shot("p_chain_all.ppm");
+    { char keep[24][NAME_LEN+1]; memcpy(keep,chName,sizeof(keep));
+      for(int cnt: {1,4,5,8,12}){ memset(chName,0,sizeof(chName)); for(int c=0;c<cnt;c++) strcpy(chName[c],keep[c]); ui.runOn=0x5; uiBump(); tick(2); char fn[32]; snprintf(fn,32,"p_chainS%d.ppm",cnt); shot(fn); }
+      memcpy(chName,keep,sizeof(keep)); }
+    // LEDs: with the tuner on, a pedal that is on pulses; the tuner's own LED stays steady; tuner off = steady again
+    memcpy(cfg.groups,sg,sizeof(sg)); tunerCh=17; allOff(); Str[0]='1'; Str[16]='1'; run(20); CHECK(tunerOn());
+    int w0=-1,w16=-1; for(int i=0;i<NUM_SW;i++){ if(chOf(i)==0) w0=i; if(chOf(i)==16) w16=i; }
+    CHECK(w0>=0 && w16>=0);
+    if(w0>=0 && w16>=0){ uint32_t a0=lastFrame[w0],mn=a0,mx=a0,t16=lastFrame[w16]; bool steady=true;
+      for(int k=0;k<8;k++){ run(200); uint32_t v=lastFrame[w0]; if(v<mn)mn=v; if(v>mx)mx=v; if(lastFrame[w16]!=t16) steady=false; }
+      CHECK(mn!=mx && steady);
+      Str[16]='0'; run(20); CHECK(!tunerOn()); a0=lastFrame[w0]; bool same=true; for(int k=0;k<4;k++){ run(200); if(lastFrame[w0]!=a0) same=false; } CHECK(same); }
+    tunerCh=0; grpName[3][0]=0; memcpy(cfg.groups,sg,sizeof(sg)); memcpy(Str,ss,NUM_CH); run(20); CHECK(ui.runOn==so); (void)sv; tick(2); }
+  right(); CHECK(ui.page==PAGE_PEDALS);
   right(); CHECK(ui.page==PAGE_MIDI); tick(2); shot("p_midi0.ppm");
   uint32_t cnt0=midiLog.count; Serial1.feedb({0xC0,5,0xC0,33,0xC0,100}); run(20); Serial1.feedb({0xC1,7}); run(20); Serial1.feedb({0xC0,100}); run(20); Serial1.feedb({0xC0,9}); run(200); tick(2); shot("p_midi1.ppm");
   CHECK(!ui.staged && last24(Serial2)==std::string(Str,NUM_CH)); CHECK(midiLog.count==cnt0+5);   // PC 9 without PC 100: sent after the quiet time
@@ -304,6 +333,15 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   upServer.args.clear(); upServer.args["g0"]="7"; upServer.args["g1"]="4294967295"; upServer.req("POST","/api/groups"); CHECK(cfg.groups[0]==7 && cfg.groups[1]==0xFFFFFFu);
   { Config sv=cfg; memset(&cfg,0,sizeof(cfg)); loadConfig(); CHECK(cfg.swToCh[0]==4 && cfg.groups[0]==7 && cfg.onColor==3); (void)sv; }   // all of it persisted
   upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"mode\":1")!=std::string::npos && upServer.body.find("\"bright\":7")!=std::string::npos && upServer.body.find("\"sw\":[5,0,0")!=std::string::npos && upServer.body.find("\"gr\":[7,16777215")!=std::string::npos);
+  // group names (cleaned like pedal names) and the tuner channel: saved, reloaded, in the state data
+  upServer.args.clear(); upServer.args["gn0"]="mod fx!"; upServer.args["gn5"]="a very long group name"; upServer.req("POST","/api/groups");
+  CHECK(upServer.body=="OK" && !strcmp(grpName[0],"MOD FX!") && !strcmp(grpName[5],"A VERY LONG") && cfg.groups[0]==7);
+  upServer.args.clear(); upServer.args["tuner"]="17"; upServer.req("POST","/api/settings"); CHECK(tunerCh==17);
+  upServer.args["tuner"]="25"; upServer.req("POST","/api/settings"); CHECK(tunerCh==17);                // out of range: ignored
+  { tunerCh=0; memset(grpName,0,sizeof(grpName)); loadGroupNames(); CHECK(tunerCh==17 && !strcmp(grpName[0],"MOD FX!")); }
+  upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"gn\":[\"MOD FX!\",\"\"")!=std::string::npos && upServer.body.find("\"tuner\":17}")!=std::string::npos);
+  upServer.args.clear(); upServer.args["tuner"]="0"; upServer.req("POST","/api/settings"); CHECK(tunerCh==0);
+  memset(grpName,0,sizeof(grpName)); saveGroupNames();
   cfg.mode=MODE_ONE_TO_ONE; cfg.brightness=60; cfg.onColor=PAL_BLUE; cfg.idleColor=PAL_BLUE; cfg.idleGlow=0; cfg.midiCh=1; cfg.theme=THEME_UFO; memset(cfg.swToCh,UNASSIGNED,sizeof(cfg.swToCh)); memset(cfg.groups,0,sizeof(cfg.groups)); saveConfig();
   // web API
   colMode=0; upServer.args.clear(); upServer.args["cm"]="1"; upServer.args["c3"]="5"; upServer.args["c4"]="-1"; upServer.args["c5"]="99";

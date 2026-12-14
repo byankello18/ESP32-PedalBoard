@@ -1390,77 +1390,142 @@ void drawPedalsPage() {                                          // no header: t
 }
 
 static void fitTrunc(char *s, const TFont &f, int maxw) { for (int l = (int)strlen(s); l > 1 && textW(f, s) > maxw; l--) s[l - 1] = 0; }
-// ---- CHAIN: only the pedals that are on, in channel order, as outlined tags that flow left to right and wrap to the next
-// line, joined by arrows. No header. The text size is the biggest that lets every pedal fit on the screen.
-struct ChainSize { const TFont *f; int pillH, dotD, padL, tg, padR, hgap, vgap; };
-#define N_CHAIN_SIZES 6
-static const ChainSize CHAIN_SIZES[N_CHAIN_SIZES] = {          // biggest first; "tight" ones squeeze the gap between lines (no wrap arrows)
-  {&F_LG, 68, 54, 7, 12, 22, 26, 28},
-  {&F_MD, 55, 41, 7, 10, 18, 24, 26},
-  {&F_MD, 52, 38, 7, 10, 18, 24, 10},
-  {&F_SM, 44, 32, 6, 8,  14, 22, 24},
-  {&F_SM, 40, 29, 6, 8,  14, 22, 10},
-  {&F_XS, 32, 22, 5, 6,  10, 14, 8}
-};
-static void chainHLine(int x, int y, int w, int bandY) { rectFill(x, y - bandY, w, 3, K_DIM); }
-static void chainVLine(int x, int y, int h, int bandY) { rectFill(x - 1, y - bandY, 3, h, K_DIM); }
+// ---- CHAIN: the signal chain as it sits on a pedalboard. IN at the bottom right, AMP at the top left, every row read right
+// to left (owner's layout). Every named pedal is a tile in channel order; an exclusion group is ONE tile: while a member is
+// on, that pedal, at its own place in the chain; while all are off, the group's name at the middle of its members (median
+// channel: where most of them are). Both owner's choices. Unnamed channels only show while they are on. The tuner channel is left out. No channel
+// numbers: names can take two lines. The cable runs along the top of each row: pedals that are on are outlined in the ON
+// colour and the cable goes into them; pedals that are off are dimmed and the cable runs over them, above their names.
+// Tuner on: everything greyed, with a "TUNER - MUTED" band across the middle.
+struct ChainSlot { int8_t grp; bool on; char name[NAME_LEN + 1]; };
+
+static int chainGroupOf(int c, uint32_t tunM) {               // first group the channel is in (-1 none)
+  for (int k = 0; k < NUM_GROUPS; k++) if ((cfg.groups[k] & ~tunM) & MASK(c)) return k;
+  return -1;
+}
+
+static int chainSlots(ChainSlot *s) {
+  uint32_t on = ui.runOn;
+  int tun = (tunerCh >= 1 && tunerCh <= NUM_CH) ? tunerCh - 1 : -1;
+  uint32_t tunM = tun >= 0 ? MASK(tun) : 0;
+  int anchor[NUM_GROUPS];                                     // the channel where each group's tile goes: the member that is
+  for (int g = 0; g < NUM_GROUPS; g++) {                      // on (its true place in the chain), else the median member
+    int mem[NUM_CH], k = 0, oc = -1;
+    for (int c = 0; c < NUM_CH; c++) if (c != tun && chainGroupOf(c, tunM) == g) { mem[k++] = c; if (oc < 0 && (on & MASK(c))) oc = c; }
+    anchor[g] = oc >= 0 ? oc : (k ? mem[(k - 1) / 2] : -1);
+  }
+  int n = 0;
+  for (int c = 0; c < NUM_CH; c++) {
+    if (c == tun) continue;
+    int g = chainGroupOf(c, tunM);
+    ChainSlot &z = s[n];
+    if (g >= 0) {
+      if (c != anchor[g]) continue;
+      uint32_t mem = cfg.groups[g] & ~tunM;
+      int oc = -1;
+      for (int m = 0; m < NUM_CH && oc < 0; m++) if ((mem & on) & MASK(m)) oc = m;
+      z.grp = g; z.on = oc >= 0;
+      if (z.on) { if (chName[oc][0]) strcpy(z.name, chName[oc]); else snprintf(z.name, sizeof(z.name), "CH %d", oc + 1); }
+      else      { if (grpName[g][0]) strcpy(z.name, grpName[g]); else snprintf(z.name, sizeof(z.name), "GROUP %d", g + 1); }
+    } else {
+      bool o = (on & MASK(c)) != 0;
+      if (!chName[c][0] && !o) continue;
+      z.grp = -1; z.on = o;
+      if (chName[c][0]) strcpy(z.name, chName[c]); else snprintf(z.name, sizeof(z.name), "CH %d", c + 1);
+    }
+    n++;
+  }
+  return n;
+}
+
+// A name in a tile: one line in F_SM if it fits, else two lines (split at the space that keeps both shortest), else F_XS,
+// shortened if it still does not fit. Centred in the box (x, top)..(x + w, bottom).
+static void chainName(const char *name, int x, int top, int w, int bottom, uint16_t col) {
+  int cx = x + w / 2, ah = bottom - top;
+  const TFont *fs[2] = {&F_SM, &F_XS};
+  for (int fi = 0; fi < 2; fi++) {
+    const TFont &f = *fs[fi];
+    if (textW(f, name) <= w - 8 && ah >= f.capH) { textCenter(cx, top + (ah + f.capH) / 2, name, f, col); return; }
+    int gap = f.capH / 4 + 2, need = 2 * f.capH + gap, best = -1, bw = 9999, len = (int)strlen(name);
+    if (ah < need) continue;
+    for (int i = 1; i < len - 1; i++) {
+      if (name[i] != ' ') continue;
+      char a[NAME_LEN + 1]; memcpy(a, name, i); a[i] = 0;
+      int wa = textW(f, a), wb = textW(f, name + i + 1), m = wa > wb ? wa : wb;
+      if (m <= w - 8 && m < bw) { bw = m; best = i; }
+    }
+    if (best < 0) continue;
+    char a[NAME_LEN + 1]; memcpy(a, name, best); a[best] = 0;
+    int b1 = top + (ah - need) / 2 + f.capH;
+    textCenter(cx, b1, a, f, col);
+    textCenter(cx, b1 + f.capH + gap, name + best + 1, f, col);
+    return;
+  }
+  char t[NAME_LEN + 1]; strcpy(t, name); fitTrunc(t, F_XS, w - 6);
+  textCenter(cx, top + (ah + F_XS.capH) / 2, t, F_XS, col);
+}
 
 void drawChainPage() {
-  uint32_t on = ui.runOn;
-  int idx[NUM_CH], n = 0;
-  for (int c = 0; c < NUM_CH; c++) if ((on >> c) & 1) idx[n++] = c;
-  int px[NUM_CH], py[NUM_CH], pw[NUM_CH], prow[NUM_CH];
-  char pname[NUM_CH][NAME_LEN + 1];
-  const ChainSize *cs = &CHAIN_SIZES[N_CHAIN_SIZES - 1];
-  int rows = 0, totalH = 0;
-  for (int s = 0; s < N_CHAIN_SIZES && n; s++) {               // try the biggest size first
-    const ChainSize &z = CHAIN_SIZES[s];
-    int x = 20, row = 0;
-    for (int i = 0; i < n; i++) {
-      strcpy(pname[i], chName[idx[i]]);
-      int maxName = (s == N_CHAIN_SIZES - 1) ? 74 : 300;
-      if (pname[i][0]) fitTrunc(pname[i], *z.f, maxName);
-      int w = pname[i][0] ? z.padL + z.dotD + z.tg + textW(*z.f, pname[i]) + z.padR : 2 * z.padL + z.dotD;
-      if (x > 20 && x + w > 460) { x = 20; row++; }
-      px[i] = x; pw[i] = w; prow[i] = row;
-      x += w + z.hgap;
+  static ChainSlot sl[NUM_CH];                                // static: off the display task's small stack
+  static int sx[NUM_CH], sy[NUM_CH];
+  int n = chainSlots(sl);
+  bool tun = tunerOn();
+  const int L = 24, R = 456, GX = 12, GY = 26, TOP = 4, AREA = 288;
+  int rows = n <= 4 ? 1 : (n <= 10 ? 2 : (n <= 15 ? 3 : 4));
+  int cols = (n + rows - 1) / rows; if (cols < 1) cols = 1;
+  int tw = (R - L - (cols - 1) * GX) / cols; if (tw > 120) tw = 120;
+  int th = (AREA - (rows - 1) * GY) / rows; if (th > 80) th = 80;
+  int y0 = TOP + (AREA - (rows * th + (rows - 1) * GY)) / 2;
+  int rowTop[4], cnt[4];                                      // row 0 = bottom (first in the chain)
+  for (int r = 0; r < rows; r++) { rowTop[r] = y0 + (rows - 1 - r) * (th + GY); cnt[r] = n / rows + (r < n % rows ? 1 : 0); }
+  for (int r = 0, i = 0; r < rows; r++)
+    for (int k = 0; k < cnt[r]; k++, i++) {                   // right to left, spread over the whole row
+      sx[i] = cnt[r] > 1 ? R - tw - k * (R - L - tw) / (cnt[r] - 1) : (L + R - tw) / 2;
+      sy[i] = rowTop[r];
     }
-    rows = row + 1;
-    totalH = rows * z.pillH + (rows - 1) * z.vgap;
-    cs = &z;
-    if (totalH <= 290) break;
-  }
-  int y0 = n ? (296 - totalH) / 2 : 0;
-  if (y0 < 2) y0 = 2;
-  for (int i = 0; i < n; i++) py[i] = y0 + prow[i] * (cs->pillH + cs->vgap);
-  uint16_t acc = themeAcc(), tc = onTextCol();
+  uint16_t acc = themeAcc();
+  uint16_t lit = tun ? mix565(K_BG, acc, 5) : acc;           // outline + cable
+  uint16_t txt = tun ? K_OFF : K_TXT;
+  uint16_t offRing = mix565(K_BG, K_OFF, 7), offFill = mix565(K_BG, K_CELL, 9), offTxt = K_OFF;
+  const int co = th >= 60 ? 16 : 11;                          // the cable's line: this far below the top of each row
   for (int bandY = 0; bandY < 296; bandY += 64) {
     int h = (296 - bandY) < 64 ? (296 - bandY) : 64;
     bandBegin(480, h, K_BG);
-    if (!n) textCenter(240, 150 - bandY, "NO PEDALS ON", F_LG, K_OFF);
-    for (int i = 0; i < n; i++) {
-      int y = py[i] - bandY;                                      // relative to this band
-      if (y + cs->pillH + 14 < 0 || y - 14 > h) continue;
-      int ph = cs->pillH, r = ph / 2, ring = (ph > 40) ? 3 : 2;
-      roundFill(px[i], y, pw[i], ph, r, acc);                     // outline: a filled pill with a dark pill on top
-      roundFill(px[i] + ring, y + ring, pw[i] - 2 * ring, ph - 2 * ring, r - ring, K_BG);
-      int dx = px[i] + cs->padL, dy = y + (ph - cs->dotD) / 2;
-      roundFill(dx, dy, cs->dotD, cs->dotD, cs->dotD / 2, acc);   // number dot
-      char num[6]; snprintf(num, sizeof(num), "%d", idx[i] + 1);
-      textCenter(dx + cs->dotD / 2, y + (ph + cs->f->capH) / 2, num, *cs->f, tc);
-      if (pname[i][0]) textDraw(dx + cs->dotD + cs->tg, y + (ph + cs->f->capH) / 2, pname[i], *cs->f, K_TXT);
-      if (i + 1 < n && prow[i + 1] == prow[i]) {                  // arrow to the next pedal on this line
-        int gx = px[i] + pw[i], cy = y + ph / 2, gw = cs->hgap;
-        for (int k = 0; k < 6; k++) rectFill(gx + (gw - 6) / 2 + k, cy - (5 - k), 1, (5 - k) * 2 + 1, K_DIM);
-      } else if (i + 1 < n && cs->vgap >= 20) {                  // wrap: down from this pill, back to the start of the next line
-        int cxa = px[i] + pw[i] / 2, cxb = px[i + 1] + pw[i + 1] / 2;
-        int ya = py[i] + ph, yb = py[i + 1], ym = ya + (yb - ya) / 2;
-        chainVLine(cxa, ya, ym - ya + 2, bandY);
-        int lo = cxa < cxb ? cxa : cxb, hi = cxa < cxb ? cxb : cxa;
-        chainHLine(lo - 1, ym, hi - lo + 3, bandY);
-        chainVLine(cxb, ym, yb - ym - 7, bandY);
-        for (int k = 0; k < 6; k++) rectFill(cxb - (5 - k), yb - 7 + k - bandY, (5 - k) * 2 + 1, 1, K_DIM);
+    auto tile = [&](int i) {
+      int x = sx[i], y = sy[i] - bandY;
+      if (y + th < 0 || y > h) return;
+      const ChainSlot &z = sl[i];
+      bool o = z.on;
+      roundFill(x, y, tw, th, 8, o ? lit : offRing);
+      roundFill(x + (o ? 3 : 2), y + (o ? 3 : 2), tw - (o ? 6 : 4), th - (o ? 6 : 4), 6, o ? K_CELL : offFill);
+      if (z.grp >= 0) rectFill(x + 12, y + th - 7, tw - 24, 3, o && !tun ? grpCol(z.grp) : mix565(K_BG, grpCol(z.grp), 6));
+      chainName(z.name, x, y + co + 7, tw, y + th - 8, o ? txt : offTxt);    // below the cable's line
+    };
+    for (int i = 0; i < n; i++) if (!sl[i].on) tile(i);      // off pedals first: the cable runs over them
+    if (n) {
+      auto hl = [&](int xa, int xb, int y) { rectFill(xa, y - 2 - bandY, xb - xa, 4, lit); };
+      auto vl = [&](int x, int ya, int yb) { rectFill(x - 2, ya - 2 - bandY, 4, yb - ya + 4, lit); };
+      for (int r = 0; r < rows; r++) {
+        int cy = rowTop[r] + co;
+        hl(r + 1 < rows ? 10 : 16, 470, cy);
+        if (r + 1 < rows) {                                   // up the left side, back across the gap, up into the next row
+          int ym = rowTop[r] - GY / 2, cn = rowTop[r + 1] + co;
+          vl(10, ym, cy); hl(10, 470, ym); vl(470, cn, ym);
+        }
       }
+      int cy0 = rowTop[0] + co, cyN = rowTop[rows - 1] + co;
+      roundFill(464, cy0 - 10 - bandY, 12, 20, 3, K_OFF);    // IN jack (bottom right) and AMP jack (top left)
+      roundFill(4, cyN - 10 - bandY, 12, 20, 3, K_OFF);
+    }
+    for (int i = 0; i < n; i++) if (sl[i].on) tile(i);
+    if (!n && !tun) textCenter(240, 150 - bandY, "NAME YOUR PEDALS IN WIFI MODE", F_SM, K_OFF);
+    if (tun) {                                                // the band: 106..190
+      rectFill(0, 106 - bandY, 480, 84, acc);
+      uint16_t dk = K_BG;
+      int wa = textW(F_LG, "TUNER"), wb = textW(F_LG, "MUTED"), gap = 34, x = 240 - (wa + gap + wb) / 2, base = 148 + F_LG.capH / 2;
+      textDraw(x, base - bandY, "TUNER", F_LG, dk);
+      roundFill(x + wa + gap / 2 - 4, 148 - 4 - bandY, 8, 8, 4, dk);
+      textDraw(x + wa + gap, base - bandY, "MUTED", F_LG, dk);
     }
     bandEnd(0, bandY);
   }

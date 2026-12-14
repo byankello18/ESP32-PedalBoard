@@ -267,6 +267,12 @@ char chName[NUM_CH][NAME_LEN + 1];
 struct MidiLog { char line[5][24]; int16_t lastPc; uint32_t count; } midiLog = {{"", "", "", "", ""}, -1, 0};
 char lastSent[NUM_CH];             // what the rack last received
 char viewStr[NUM_CH];              // what the LEDs and the screen show: Str, except during a MIDI burst (see midiShow)
+// Exclusion group names (web page; "gnames") and the tuner channel (web page; "tuner", 0 = none, else channel 1..24).
+// Separate keys, so the saved config is untouched. The CHAIN page shows a group as one pedal; the tuner is left out of it.
+char grpName[NUM_GROUPS][NAME_LEN + 1];
+uint8_t tunerCh = 0;
+// Tuner on (as shown): the CHAIN page shows the chain on hold and the LEDs of the pedals that are on pulse.
+static inline bool tunerOn() { return tunerCh >= 1 && tunerCh <= NUM_CH && viewStr[tunerCh - 1] == '1'; }
 uint32_t pageSaveAt = 0;           // page changes are written to flash a moment after the last press, not on every press
 uint32_t toastUntil = 0;
 
@@ -317,6 +323,15 @@ void loadNames() {
   memset(chName, 0, sizeof(chName));
   if (prefs.getBytesLength("names") == sizeof(chName)) prefs.getBytes("names", chName, sizeof(chName));
   for (int c = 0; c < NUM_CH; c++) { chName[c][NAME_LEN] = 0; char t[NAME_LEN + 1]; cleanName(t, chName[c]); strcpy(chName[c], t); }
+}
+void saveGroupNames() { prefs.putBytes("gnames", grpName, sizeof(grpName)); }
+void saveTuner() { prefs.putUChar("tuner", tunerCh); }
+void loadGroupNames() {
+  memset(grpName, 0, sizeof(grpName));
+  if (prefs.getBytesLength("gnames") == sizeof(grpName)) prefs.getBytes("gnames", grpName, sizeof(grpName));
+  for (int g = 0; g < NUM_GROUPS; g++) { grpName[g][NAME_LEN] = 0; char t[NAME_LEN + 1]; cleanName(t, grpName[g]); strcpy(grpName[g], t); }
+  tunerCh = prefs.getUChar("tuner", 0);
+  if (tunerCh > NUM_CH) tunerCh = 0;
 }
 
 void loadDefaults() {
@@ -839,13 +854,19 @@ void renderLedsNow() {
   uint32_t heldCol = mkCol(COL_HELD, bscale(120));
   uint32_t selCol = mkCol(COL_SELECT, onLv);
   uint8_t mode = ui.mode;
+  bool hold = (mode == UI_RUN) && tunerOn();          // tuner on: the pedals that are on are "on hold" and pulse (any page)
+  uint8_t holdLv = onLv;
+  if (hold) holdLv = (uint8_t)(onLv * (0.12f + 0.88f * (0.5f + 0.5f * sinf(millis() * (2.0f * 3.14159f / 1600.0f)))));
   for (uint8_t i = 0; i < NUM_SW; i++) {
     uint8_t ch = chOf(i);
     bool isHeld = (held >> i) & 1;
     uint32_t c = isHeld ? heldCol : 0;
     switch (mode) {
       case UI_RUN:
-        if (ch < NUM_CH) c = (viewStr[ch] == '1') ? (colMode ? palCol(onColOf(ch), onLv) : onCol) : idleCol;     // unassigned = lit only while held
+        if (ch < NUM_CH) {                                            // unassigned = lit only while held
+          uint8_t lv = (hold && ch != tunerCh - 1) ? holdLv : onLv;   // the tuner itself stays steady
+          c = (viewStr[ch] == '1') ? palCol(colMode ? onColOf(ch) : cfg.onColor, lv) : idleCol;
+        }
         break;
       case UI_ASSIGN:
         if (i == ui.selSw) c = selCol;                                // the footswitch being assigned
@@ -926,6 +947,8 @@ void uiGo(uint8_t mode, uint8_t cursor) {
 void factoryReset() {
   loadDefaults(); saveConfig();
   memset(chName, 0, sizeof(chName)); saveNames();
+  memset(grpName, 0, sizeof(grpName)); saveGroupNames();
+  tunerCh = 0; saveTuner();
   colMode = 0; memset(chCol, 255, sizeof(chCol)); saveColors();
   ui.page = cfg.page;
   allOff(); applyBrightness(); sendToRack();
@@ -1253,6 +1276,7 @@ void setup() {
 
   loadConfig();
   loadNames();
+  loadGroupNames();
   loadColors();
   { uint8_t c = prefs.getUChar("fwchan", 255);               // nothing saved yet: a dev build follows the dev channel, a normal build the stable one
     fwChanSel = (c == 255) ? (strstr(FW_VERSION, "-dev.") ? 1 : 0) : (c == 1 ? 1 : 0); }

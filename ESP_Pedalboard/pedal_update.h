@@ -18,6 +18,8 @@
 // Defined in the main sketch after this file is included.
 void saveConfig();
 void saveNames();
+void saveGroupNames();
+void saveTuner();
 void applyBrightness();
 void cleanName(char *dst, const char *src);
 void ledTaskStart();                                              // keeps the LEDs breathing while the web server is busy
@@ -257,7 +259,7 @@ function E(s){return String(s).replace(/[&<>"']/g,function(c){return '&#'+c.char
 function msg(t,bad){var m=$('msg');m.textContent=t;m.className=bad?'err':'';m.style.display='block';clearTimeout(msg.t);msg.t=setTimeout(function(){m.style.display='none'},2600)}
 function post(u,o){var b=new URLSearchParams();for(var k in o)b.append(k,o[k]);return fetch(u,{method:'POST',body:b}).then(function(r){return r.text()})}
 function cp(x){return JSON.parse(JSON.stringify(x))}
-function base(){return{ch:S.names,se:{mode:S.mode,bright:S.bright,on:S.on,ic:S.ic,glow:S.glow,midi:S.midi,theme:S.theme},as:S.sw,gr:S.gr,cl:[S.cm].concat(S.cc)}}
+function base(){return{ch:S.names,se:{mode:S.mode,bright:S.bright,on:S.on,ic:S.ic,glow:S.glow,midi:S.midi,theme:S.theme,tuner:S.tuner},as:S.sw,gr:S.gr.concat(S.gn),cl:[S.cm].concat(S.cc)}}
 function cnt(k){var a=base()[k],b=W[k],n=0,x;if(k=='se'){for(x in a)if(a[x]!=b[x])n++}else for(x=0;x<a.length;x++)if(a[x]!=b[x])n++;return n}
 function bar(k){var n=cnt(k),b=$('b-'+k);b.className='bar'+(n?' on':'');b.querySelector('span').textContent=n+' unsaved change'+(n>1?'s':'')}
 function hx(c){return '#'+c}
@@ -282,6 +284,9 @@ h+='<label class=l>Idle glow</label>'+sg('glow',gl,gv,s.glow);
 h+='<label class=l>MIDI channel</label><select data-k=midi><option value=0'+(s.midi==0?' selected':'')+'>Any</option>';
 for(i=1;i<=16;i++)h+='<option value='+i+(s.midi==i?' selected':'')+'>'+i+'</option>';
 h+='</select><label class=l>Theme</label>'+sg('theme',['Default','UFO','Tube Amp','Aurora'],[1,0,2,3],s.theme);
+h+='<label class=l>Tuner channel</label><p class=hint>Left out of the CHAIN page. While it is on, the pedals that are on pulse.</p><select data-k=tuner><option value=0'+(s.tuner==0?' selected':'')+'>None</option>';
+for(i=1;i<=24;i++)h+='<option value='+i+(s.tuner==i?' selected':'')+'>'+i+(W.ch[i-1]?' - '+E(W.ch[i-1]):'')+'</option>';
+h+='</select>';
 $('set').innerHTML=h;bar('se')}
 function dAs(){var c=W.se.mode==1,h=c?'':'<p class=hint style="color:#e0b341">Assignments apply in Custom mode. Pick Custom above and save the settings first.</p>',i,j;
 for(i=0;i<24;i++){h+='<div class=row><b>'+(i+1)+'</b><select data-i='+i+(c?'':' disabled')+'><option value=0>Not assigned</option>';
@@ -290,7 +295,7 @@ h+='</select></div>'}
 $('asn').innerHTML=h;bar('as')}
 function dGr(){var h='',g,c;
 for(g=0;g<6;g++){var col=hx(S.gc[g]);
-h+='<label class=l style="margin-top:'+(g?12:0)+'px">Group '+(g+1)+' <span style="color:'+col+'">&#9679;</span></label><div class=chips data-g='+g+'>';
+h+='<label class=l style="margin-top:'+(g?12:0)+'px">Group '+(g+1)+' <span style="color:'+col+'">&#9679;</span></label><input type=text maxlength=12 data-gn='+g+' value="'+E(W.gr[6+g])+'" placeholder="Name (shows on the CHAIN page)" autocomplete=off><div class=chips data-g='+g+'>';
 for(c=0;c<24;c++){var on=(W.gr[g]>>c)&1;h+='<span data-c='+c+' '+(on?' style="background:'+col+';border-color:'+col+';color:#000"':'')+'>'+(W.ch[c]?E(W.ch[c]):(c+1))+'</span>'}
 h+='</div>'}
 $('grp').innerHTML=h;bar('gr')}
@@ -321,14 +326,14 @@ if(k=='ch'){u='/api/names';for(i=0;i<24;i++)o['n'+i]=W.ch[i]}
 else if(k=='cl'){u='/api/colors';o.cm=W.cl[0];for(i=0;i<24;i++)o['c'+i]=W.cl[i+1]}
 else if(k=='se'){u='/api/settings';for(i in W.se)o[i]=W.se[i]}
 else if(k=='as'){u='/api/assign';for(i=0;i<24;i++)o['s'+i]=W.as[i]}
-else{u='/api/groups';for(i=0;i<6;i++)o['g'+i]=W.gr[i]}
+else{u='/api/groups';for(i=0;i<6;i++){o['g'+i]=W.gr[i];o['gn'+i]=W.gr[6+i]}}
 post(u,o).then(function(t){if(t.indexOf('OK')==0){msg('Saved');return load([k])}msg(t,1)}).catch(function(){msg('Connection lost',1)})}
-function bk(){var o={app:'pedalboard',ver:S.ver,se:{mode:S.mode,bright:S.bright,on:S.on,ic:S.ic,glow:S.glow,midi:S.midi,theme:S.theme},names:S.names,sw:S.sw,gr:S.gr,cm:S.cm,cc:S.cc};var b=new Blob([JSON.stringify(o)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pedalboard-backup.json';document.body.appendChild(a);a.click();document.body.removeChild(a);msg('Backup downloaded')}
+function bk(){var o={app:'pedalboard',ver:S.ver,se:{mode:S.mode,bright:S.bright,on:S.on,ic:S.ic,glow:S.glow,midi:S.midi,theme:S.theme,tuner:S.tuner},names:S.names,sw:S.sw,gr:S.gr,gn:S.gn,cm:S.cm,cc:S.cc};var b=new Blob([JSON.stringify(o)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pedalboard-backup.json';document.body.appendChild(a);a.click();document.body.removeChild(a);msg('Backup downloaded')}
 function rs(){var f=$('rf').files[0];if(!f){msg('Choose a backup file first',1);return}
 var r=new FileReader();r.onload=function(){var o,i;try{o=JSON.parse(r.result)}catch(e){msg('Not a valid backup file',1);return}
 if(!o||o.app!='pedalboard'||!o.se||!o.names||o.names.length!=24||!o.sw||o.sw.length!=24||!o.gr||o.gr.length!=6||!o.cc||o.cc.length!=24){msg('Not a Pedalboard backup',1);return}
 if(!confirm('Replace the unit\'s current names, colors, assignments, groups and settings with this backup?'))return;
-var a={},b={},c={},d={},e={};for(i in o.se)a[i]=o.se[i];for(i=0;i<24;i++){b['s'+i]=o.sw[i];c['n'+i]=o.names[i];e['c'+i]=o.cc[i]}for(i=0;i<6;i++)d['g'+i]=o.gr[i];e.cm=o.cm;
+var a={},b={},c={},d={},e={};for(i in o.se)a[i]=o.se[i];for(i=0;i<24;i++){b['s'+i]=o.sw[i];c['n'+i]=o.names[i];e['c'+i]=o.cc[i]}for(i=0;i<6;i++){d['g'+i]=o.gr[i];if(o.gn&&o.gn.length==6)d['gn'+i]=o.gn[i]}e.cm=o.cm;
 post('/api/settings',a).then(function(){return post('/api/assign',b)}).then(function(){return post('/api/groups',d)}).then(function(){return post('/api/names',c)}).then(function(){return post('/api/colors',e)}).then(function(){msg('Restored');return load(['ch','se','as','gr','cl'])}).catch(function(){msg('Restore failed',1)})};r.readAsText(f)}
 function rv(k){W[k]=cp(base()[k]);draw()}
 function sn(){var s=$('mn').value||$('ss').value,p=$('pw').value;if(!s){msg('Pick or type a network',1);return}
@@ -345,7 +350,8 @@ $('rows').oninput=function(e){var t=e.target,i=+t.getAttribute('data-i'),v=t.val
 $('cmode').onclick=function(e){var t=e.target;if(!t.hasAttribute('data-v'))return;W.cl[0]=+t.getAttribute('data-v');dCl()};
 $('crows').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-v')||!p.hasAttribute('data-i'))return;W.cl[+p.getAttribute('data-i')+1]=+t.getAttribute('data-v');W.cl[0]=1;dCl()};
 $('set').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-v')||!p.hasAttribute('data-k'))return;W.se[p.getAttribute('data-k')]=+t.getAttribute('data-v');dSe()};
-$('set').onchange=function(e){if(e.target.getAttribute('data-k')=='midi'){W.se.midi=+e.target.value;bar('se')}};
+$('set').onchange=function(e){var k=e.target.getAttribute('data-k');if(k=='midi'||k=='tuner'){W.se[k]=+e.target.value;bar('se')}};
+$('grp').oninput=function(e){var t=e.target;if(!t.hasAttribute('data-gn'))return;var v=t.value.toUpperCase().replace(/[^A-Z0-9 \-&.+\/#!'():]/g,'').slice(0,12);if(v!=t.value)t.value=v;W.gr[6+(+t.getAttribute('data-gn'))]=v;bar('gr')};
 $('asn').onchange=function(e){W.as[+e.target.getAttribute('data-i')]=+e.target.value;bar('as')};
 $('grp').onclick=function(e){var t=e.target,p=t.parentNode;if(!t.hasAttribute('data-c'))return;W.gr[+p.getAttribute('data-g')]^=1<<+t.getAttribute('data-c');dGr()};
 $('fwc').onclick=function(e){var t=e.target;if(!t.hasAttribute('data-v'))return;var v=+t.getAttribute('data-v');post('/api/fwchan',{c:v}).then(function(){S.chan=v;dFw();$('gh').innerHTML=''}).catch(function(){msg('Connection lost',1)})};
@@ -429,7 +435,9 @@ static void upHandleState() {
   for (int i = 0; i < NUM_SW; i++) { snprintf(tmp, sizeof(tmp), "%s%d", i ? "," : "", cfg.swToCh[i] < NUM_CH ? cfg.swToCh[i] + 1 : 0); o += tmp; }
   o += "],\"gr\":[";
   for (int g = 0; g < NUM_GROUPS; g++) { snprintf(tmp, sizeof(tmp), "%s%lu", g ? "," : "", (unsigned long)cfg.groups[g]); o += tmp; }
-  o += "]}";
+  o += "],\"gn\":[";
+  for (int g = 0; g < NUM_GROUPS; g++) { o += g ? ",\"" : "\""; upJs(grpName[g], o); o += "\""; }
+  snprintf(tmp, sizeof(tmp), "],\"tuner\":%d}", (int)tunerCh); o += tmp;
   upServer.sendHeader("Cache-Control", "no-store");
   upServer.send(200, "application/json", o);
 }
@@ -481,6 +489,7 @@ static void upHandleSettings() {
   if (upServer.hasArg("glow"))   { v = upServer.arg("glow").toInt();   if (v >= 0 && v <= 3) cfg.idleGlow = (uint8_t)v; }
   if (upServer.hasArg("midi"))   { v = upServer.arg("midi").toInt();   if (v >= 0 && v <= 16) cfg.midiCh = (uint8_t)v; }
   if (upServer.hasArg("theme"))  { v = upServer.arg("theme").toInt();  if (v >= 0 && v < N_THEMES) cfg.theme = (uint8_t)v; }
+  if (upServer.hasArg("tuner"))  { v = upServer.arg("tuner").toInt();  if (v >= 0 && v <= NUM_CH) { tunerCh = (uint8_t)v; saveTuner(); } }
   saveConfig();
   applyBrightness();
   upDone();
@@ -501,7 +510,10 @@ static void upHandleGroups() {
   for (int g = 0; g < NUM_GROUPS; g++) {
     char key[8]; snprintf(key, sizeof(key), "g%d", g);
     if (upServer.hasArg(key)) cfg.groups[g] = (uint32_t)upServer.arg(key).toInt() & ((1UL << NUM_CH) - 1);
+    snprintf(key, sizeof(key), "gn%d", g);
+    if (upServer.hasArg(key)) cleanName(grpName[g], upServer.arg(key).c_str());
   }
+  saveGroupNames();
   saveConfig();
   upDone();
 }

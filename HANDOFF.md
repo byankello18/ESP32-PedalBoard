@@ -12,6 +12,21 @@
   - Preset name from the MC6, optional: the MC6 sends the name as SysEx text; if present, the board shows it in place of
     the "MIDI" toast, otherwise nothing changes. Needs a SysEx parser (the board drops SysEx today); check the MC6 Pro's
     custom SysEx support and length limit in Morningstar's manual first. Owner wants the names on the MC6, not the board.
+  - BUILT for 1.1.0 (dev.33, owner's call): the CHAIN page below, group names ("gnames"), tuner channel ("tuner", 0 =
+    none), LED pulse in renderLedsNow. Layout: 1 row up to 4 tiles, 2 rows up to 10, 3 up to 15, else 4; each row spread
+    right to left; names F_SM (XS when small) under the cable's line. Unit menu has no setting for either (web page only).
+  - New CHAIN page (owner picked design "C, bypass view" from mockups): every named pedal in channel order, two rows
+    of tiles on one cable, IN at the BOTTOM RIGHT, AMP at the TOP LEFT, both rows read right to left like a real board
+    (owner's change); pedals that are on are lit (outlined in the ON colour) and the cable
+    goes into them, pedals that are off are dimmed and the cable runs over them. Each exclusion group is ONE tile at its
+    lowest channel: off = the group's name, dimmed; on = the name of the member that is on, lit, with its channel; a bar
+    in the group's colour (GRP_RGB) marks group tiles. Needs group names (new, set on the web page, saved like chName).
+    The tuner is left out of the chain: a new "tuner channel" setting (none by default); when it is on, the CHAIN page
+    only (owner: not the other pages) shows the chain greyed out (lit tiles and cable in a dark version of the ON colour, text grey) with a
+    full-width band in the ON colour across the middle saying "TUNER · MUTED" in dark text (owner picked this, "tuner 2",
+    from four options). On EVERY page, while the tuner is on, the footswitch LEDs of the pedals that were on pulse
+    ("on hold"). The
+    board cannot hear the guitar, so it is a status screen only. Offline screenshot test like the current page.
   - Back burner: show the DD500's delay time. The board has its own MIDI cable from the MC6, so it cannot read the
     DD500; it could only show what the MC6 sends (clock/tempo or CCs on the DD500's channel), not the pedal's real value.
 - Owner's view on releases: the notes are written for someone coming from the last stable build (1.0.2); fixes to

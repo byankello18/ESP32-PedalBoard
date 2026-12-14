@@ -15,7 +15,17 @@ New features
   screen and installs it there. The file upload is still there too.
 - Two update channels, chosen on the web page: Stable (the latest release)
   and Dev (the newest test build).
-
+- New CHAIN page that looks like a pedalboard: every named pedal is a tile
+  on one cable, from IN at the bottom right to AMP at the top left. Pedals
+  that are on are lit and the cable goes into them; pedals that are off are
+  dimmed and the cable runs over them.
+- Exclusion groups can be named on the web page. On the CHAIN page a group
+  is one tile: its name while all of its pedals are off, or the name of the
+  pedal that is on.
+- Tuner channel (web page, Settings): the tuner is left out of the CHAIN
+  page. While it is on, the CHAIN page shows the chain on hold with a
+  TUNER - MUTED band, and on every page the LEDs of the pedals that are on
+  pulse.
 - MIDI: PC 100 is no longer needed. When the MIDI changes stop for 150 ms,
   the unit sends them to the rack on its own, once. PC 100 still sends at
   once, so presets that end with it switch as fast as before.
