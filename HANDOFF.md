@@ -163,6 +163,10 @@ Do not assume it is memory. The "page too big" theory is wrong (the page is ~23 
   without running the page test.
 - dev.18: sent /api/state and /api/nets chunked on a wrong theory; reverted in dev.22.
 - Several fixes were pushed as guesses and tested one at a time on the owner's only board. Do not do this.
+- 2026-12-14: a commit body said "deliberately not [skip ci]" and GitHub skipped the build: the marker counts anywhere
+  in the message, even negated. Never write it in a commit that must build.
+- 2026-12-14: told the owner to test a firmware fix in the restart-to-install path by installing the fixed build that
+  way; the restart is done by the RUNNING firmware, so the fix only shows on the install after it.
 
 ## How the owner wants to work
 - Test before anything goes to `main`; nothing is released as stable until they say so. Keep `dev` for tests.
