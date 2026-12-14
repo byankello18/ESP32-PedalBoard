@@ -1626,7 +1626,7 @@ void displayTask(void *) {
   gfx->begin();
   gfx->fillScreen(BLACK);
   bakeUfo(ufoSmall, 0.4f);
-  switch (cfg.theme) {
+  if (!fwQuickBoot) switch (cfg.theme) {             // restarted to install from the web page: no boot show, straight to the update screens
     case THEME_DEFAULT: playBootDefault(); break;
     case THEME_TUBE:    playBootTube(); break;
     case THEME_AURORA:  playBootAurora(); break;

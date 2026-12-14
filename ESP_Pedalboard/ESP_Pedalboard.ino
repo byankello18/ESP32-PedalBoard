@@ -269,7 +269,8 @@ char viewStr[NUM_CH];              // what the LEDs and the screen show: Str, ex
 uint32_t pageSaveAt = 0;           // page changes are written to flash a moment after the last press, not on every press
 uint32_t toastUntil = 0;
 
-uint8_t fwChanSel = 0;                                     // firmware update channel: 0 = STABLE, 1 = DEV (saved as "fwchan"; changed on the web page)
+volatile bool fwQuickBoot = false;                         // this power-up installs what the web page asked for: no boot show (set once, before the display task starts)
+uint8_t fwChanSel = 0;                                    // firmware update channel: 0 = STABLE, 1 = DEV (saved as "fwchan"; changed on the web page)
 
 // Per-channel LED colours: a separate blob so the main config is untouched. 255 = use the ON colour.
 uint8_t colMode = 0;                                       // 0 = one uniform ON colour, 1 = each channel has its own
@@ -1198,6 +1199,26 @@ void uiRunSync() {
   if (ui.runOn != on || ui.staged != st) { ui.runOn = on; ui.staged = st; uiBump(); }
 }
 
+// End of power-up. Normally: boot show (LEDs and screen), then the run screen. When the web page asked for an install:
+// straight to the update screens, no boot show. The show runs on the display task at the same time as the install and
+// holds memory the secure download needs (the UFO theme bakes its 25 KB saucer for it: largest free block 33 KB, too small).
+void bootStart() {
+  fwQuickBoot = fwAutoTake();                                // pedal_github.h; must be known before the display task starts
+  ui.page = cfg.page;                                        // also for the run screen after a failed install
+  if (fwQuickBoot) {
+    ui.bootStage = 0;                                        // no LED light show
+    uiGo(UI_FW, 0);
+  } else {
+    uiGo(UI_RUN, 0);
+    ui.bootStage = 1;                                       // LEDs start the boot light show right away
+    ui.bootProg = 0;
+    bootLedT0 = millis();
+  }
+  renderLeds();
+  displayStart();                                            // boot animation (unless fwQuickBoot), then the current screen
+  if (fwQuickBoot) fwBegin();                                // join WiFi, check, and install the version the page showed
+}
+
 // ---------------------------------------------------------------- Arduino
 void setup() {
   pinMode(PIN_LED_RIGHT, OUTPUT); digitalWrite(PIN_LED_RIGHT, LOW);   // hold the LED data lines low right away so
@@ -1240,15 +1261,7 @@ void setup() {
   sendToRack();                                              // boot state: everything off
   memcpy(viewStr, Str, NUM_CH);
 
-  uiGo(UI_RUN, 0);
-  ui.page = cfg.page;
-  ui.bootStage = 1;                                          // LEDs start the boot light show right away
-  ui.bootProg = 0;
-  bootLedT0 = millis();
-  renderLeds();
-  displayStart();                                            // boot animation, then the run screen
-
-  fwAutoBoot();                                              // the web page asked for an install: do it now (pedal_github.h)
+  bootStart();
   Serial.println("Pedalboard v" FW_VERSION " ready. Type ? for commands.");
   Serial.printf("Free memory: %u bytes\n", (unsigned)ESP.getFreeHeap());
   printStatus();

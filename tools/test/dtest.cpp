@@ -48,7 +48,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   setup();
   CHECK(g_task!=nullptr);
   CHECK(g_ledTask==nullptr && g_semTaken==0);                     // normal operation: no LED keep-alive task (only WiFi mode starts it)
-  CHECK(ui.bootStage==1);
+  CHECK(ui.bootStage==1 && !fwQuickBoot);
   // boot input is ignored until the boot is over
   Serial2.out.clear(); tap(3); CHECK(Serial2.out.empty());
   // a button press during boot asks to skip
@@ -465,10 +465,15 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
     { char v[28]=""; prefs.getString("fwauto",v,sizeof(v)); CHECK(!strcmp(v,"1.1.1")); }
     ESP.restarted=false; run(2000); CHECK(ESP.restarted);                                    // the unit restarts...
     // ...and at power-up goes straight to the update screens and installs that version without the confirm screen
-    gm.dlCalls=0; Update.total=0; WiFi.autoJoin=true; fwAutoBoot(); CHECK(ui.mode==UI_FW && fwUi.state==FW_JOIN);
+    // (the real power-up path: no boot show, so the display task does not bake the UFO saucer or animate during the download)
+    cfg.theme=THEME_UFO; ui.bootStage=0; uiGo(UI_RUN,0);
+    gm.dlCalls=0; Update.total=0; WiFi.autoJoin=true; bootStart(); CHECK(fwQuickBoot && ui.bootStage==0 && ui.mode==UI_FW && fwUi.state==FW_JOIN);
+    cfg.theme=THEME_DEFAULT;
     { char v[28]=""; prefs.getString("fwauto",v,sizeof(v)); CHECK(!v[0]); }                // once only
     run(600); CHECK(gm.dlCalls==1 && Update.total==data.size() && fwUi.state==FW_DONE);
     ESP.restarted=false; run(3000); CHECK(ESP.restarted);
+    // a normal power-up (no request) still plays the boot show
+    uiGo(UI_RUN,0); bootStart(); CHECK(!fwQuickBoot && ui.bootStage==1 && ui.mode==UI_RUN); ui.bootStage=0;
     // a different version than the page showed (a newer one appeared meanwhile): asks as usual instead of installing blindly
     uiGo(UI_RUN,0); prefs.putString("fwauto","1.0.9"); gm.dlCalls=0; fwAutoBoot(); run(600); CHECK(fwUi.state==FW_AVAIL && gm.dlCalls==0);
     // nothing newer: just says so

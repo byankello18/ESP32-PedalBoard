@@ -20,6 +20,10 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - Installing from the web page restarts the unit, which then downloads and
   installs the update on its own screen (the web server and the secure
   download do not fit in memory together).
+- When it restarts to install from the web page, the unit goes straight to
+  the update screens: no boot animation or LED light show. (With the UFO
+  theme the boot animation used the memory the download needs, and the
+  install failed with a memory error.)
 - Update screens and the web page wording were polished.
 - WiFi mode: the LEDs keep breathing while the web page is being sent
   (sending it over WiFi can take several seconds, and the LEDs used to

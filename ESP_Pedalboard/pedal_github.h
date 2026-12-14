@@ -541,13 +541,19 @@ static void ghWebChannel() {                                      // POST /api/f
   upServer.send(200, "text/plain", "OK");
 }
 
-// At power-up: the web page asked for an install, so go straight to the update screens and install it.
-void fwAutoBoot() {
+// At power-up: did the web page ask for an install? Takes the request (once only) and remembers the version.
+bool fwAutoTake() {
   char v[28] = "";
   prefs.getString("fwauto", v, sizeof(v));
-  if (!v[0]) return;
+  if (!v[0]) return false;
   prefs.remove("fwauto");                                         // once only: a failed attempt must not repeat on every restart
   strncpy(fwAutoVer, v, sizeof(fwAutoVer) - 1);
+  return true;
+}
+
+// The web page asked for an install, so go straight to the update screens and install it.
+void fwAutoBoot() {
+  if (!fwAutoTake()) return;
   uiGo(UI_FW, 0);
   fwBegin();
 }
