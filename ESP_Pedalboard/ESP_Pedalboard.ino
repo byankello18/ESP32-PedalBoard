@@ -31,9 +31,10 @@
 //   * footswitch -> channel mapping (swToCh) and exclusion groups are stored in flash
 //   * turning a channel ON turns OFF every other channel that shares a group with it
 //   * MIDI Program Change:  1-24 = channel ON, 31-54 = channel OFF, 0 = all off,
-//                           100 = send state to the rack   (everything but 100 only stages)
-//                           the screen and LEDs show a burst of these once, at its end, like one footswitch
-//                           press (toast says MIDI): at PC 100, at a footswitch press, or 150 ms after the last one
+//                           100 = send state to the rack now
+//                           a burst of these is sent to the rack once, at its end: at PC 100, at a footswitch press,
+//                           or 150 ms after the last one (no PC 100 needed); the screen and LEDs show it then too,
+//                           like one footswitch press (toast says MIDI)
 //   * boot state is ALL OFF
 // The display runs in its own task on core 0, so redraws never delay a footswitch press.
 //
@@ -423,7 +424,7 @@ void uiJump(int ch) {
 
 // A preset usually arrives as a burst (all off, then each channel on, then PC 100). The LEDs and the screen keep showing
 // what they showed before until the burst ends, then show only the final state with one animation jump: the burst ends
-// at PC 100, at a footswitch press, or when MIDI_SETTLE_MS pass with no further change.
+// at PC 100, at a footswitch press, or when MIDI_SETTLE_MS pass with no further change (then it is also sent: midiSettle).
 #define MIDI_SETTLE_MS 150
 bool     midiHold = false;         // a burst is open: viewStr is not following Str
 uint32_t midiLastAt = 0;           // when its last change arrived
@@ -1190,9 +1191,20 @@ void pollSerialCommands() {
   }
 }
 
+// A MIDI burst is over without PC 100 (MIDI_SETTLE_MS with no change, or a menu was opened): show it, and send it to the
+// rack once. PC 100 still sends at once (the MC6 presets end with it); this is for presets without it. The wait is longer
+// than the gaps inside a preset (up to ~70 ms measured from the owner's MC6), so a preset is never sent half-done.
+void midiSettle() {
+  midiShow();
+  if (memcmp(Str, lastSent, NUM_CH) != 0) {
+    Serial.printf("MIDI: %u ms without a change, sending\n", (unsigned)MIDI_SETTLE_MS);
+    sendToRack();
+  }
+}
+
 // Hands the info pages what they need (which channels are on, whether MIDI changes are waiting to be sent).
 void uiRunSync() {
-  if (midiHold && (ui.mode != UI_RUN || millis() - midiLastAt >= MIDI_SETTLE_MS)) midiShow();
+  if (midiHold && (ui.mode != UI_RUN || millis() - midiLastAt >= MIDI_SETTLE_MS)) midiSettle();
   if (!midiHold) memcpy(viewStr, Str, NUM_CH);
   uint32_t on = 0;
   for (uint8_t c = 0; c < NUM_CH; c++) if (viewStr[c] == '1') on |= MASK(c);

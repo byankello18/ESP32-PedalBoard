@@ -3,41 +3,24 @@ ESP Pedalboard (Yankello Effects) - Changelog
 
 1.1.0
 -----
-- Update from GitHub: Settings > CHECK FOR UPDATES on the unit (left button
-  cancels, right button updates, then hold both buttons for 3 seconds to
-  confirm). The web page Firmware tab has the same, with a Stable / Dev
-  channel choice, and still has the file upload.
-- Stable = the latest release; Dev = the rolling test build.
-- Frees about 25 KB of memory at boot (the big UFO sprite is only built for
-  the UFO theme) and sends the web page in pieces, so the secure connection
-  and the page have room to work.
-- The update error screen shows the reason (certificate, DNS, memory).
-- The update check reads GitHub's answer as it arrives instead of holding it
-  in memory, and the install reserves its memory before connecting, so both
-  work on a busy heap. WiFi power saving is off on the update screens (it
-  made the screen flicker).
-- The update screen only redraws the rows that changed.
-- Installing from the web page restarts the unit, which then downloads and
-  installs the update on its own screen (the web server and the secure
-  download do not fit in memory together).
-- When it restarts to install from the web page, the unit goes straight to
-  the update screens: no boot animation or LED light show. (With the UFO
-  theme the boot animation used the memory the download needs, and the
-  install failed with a memory error.)
-- Update screens and the web page wording were polished.
-- WiFi mode: the LEDs keep breathing while the web page is being sent
-  (sending it over WiFi can take several seconds, and the LEDs used to
-  stop for that long).
-- WiFi mode: the LEDs also keep breathing while the web page checks GitHub
-  for updates (they used to stop for 2-3 seconds on every check).
-- The browser keeps the web page and only asks the unit whether it is
-  still current, so opening it again sends a few bytes instead of 23 KB.
-  A new firmware build always sends the new page.
-- Checking for updates from the web page no longer runs out of memory:
-  pedalboard.local is paused for the few seconds the check takes.
-- The answer from GitHub is read in small pieces. Before, it needed one
-  4 KB block of free memory, and when there wasn't one the answer came
-  back empty and the check had to try again (slower, and it could fail).
+New features
+- Update from GitHub on the unit: Settings > CHECK FOR UPDATES joins your
+  saved WiFi, shows the version you have and the newest one, and installs
+  it (left button cancels, right button updates, then hold both buttons for
+  3 seconds to confirm). The download is checked (SHA-256) before the new
+  firmware is switched on; if anything goes wrong, the screen says why and
+  the current firmware keeps running.
+- Update from GitHub on the web page: the Firmware tab checks for updates
+  and installs with one button. The unit restarts straight into its update
+  screen and installs it there. The file upload is still there too.
+- Two update channels, chosen on the web page: Stable (the latest release)
+  and Dev (the newest test build).
+
+- MIDI: PC 100 is no longer needed. When the MIDI changes stop for 150 ms,
+  the unit sends them to the rack on its own, once. PC 100 still sends at
+  once, so presets that end with it switch as fast as before.
+
+Improvements and bug fixes
 - MIDI presets: the screen and the LEDs no longer show each step of a
   preset (all off, then each channel on). They keep showing the old state
   and change once, to the final state, when the preset is complete: at
@@ -45,12 +28,14 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - LEDs are sent about 5 times faster (1 ms instead of 5-6 ms per update,
   and only the strip that changed is sent). Colours and timing are the
   same as before.
-- More safety room for updates from GitHub: the part of the firmware that
-  talks to GitHub has more stack (it had only about 1 KB to spare).
-- The update download checks the file with the ESP32 core's own SHA-256
-  code (same check, works on newer cores too).
-- Serial "k" command for testing without the buttons (k 1, k 2, k 12
-  [ms]; k on its own shows the menu position and free memory).
+- WiFi mode: the LEDs keep breathing while the web page is being sent and
+  while it checks for updates (sending the page over WiFi can take a few
+  seconds).
+- WiFi mode: opening the web page again is quick. The browser keeps the
+  page and only asks the unit whether it is still current; a new firmware
+  always sends the new page.
+- About 25 KB more free memory: the big UFO saucer image is only built for
+  the UFO theme's boot animation, and freed after it.
 
 1.0.2
 -----

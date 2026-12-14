@@ -1,6 +1,21 @@
 # Handoff notes (updated 2026-12-14; read "Where things stand" first)
 
 ## Checklist session, 2026-12-14 (owner's computer, real board on COM5; newest first)
+- **MIDI auto-send (owner's request, in 1.1.0, always on, no setting).** A burst of PCs is sent to the rack once when
+  MIDI_SETTLE_MS (150 ms, owner's choice; same constant as the screen) passes with no change (`midiSettle`). PC 100 still
+  sends at once; a footswitch press still sends everything. Staging was never deliberate: PC 100 was only there to send
+  one rack change per preset. Owner's MC6 timing, measured from Serial: a preset is PC 0, 2-6 channel PCs, PC 100, within
+  0-71 ms; gaps inside a preset up to ~70 ms; presets at least 510 ms apart. Test build C on the real board: 8 presets
+  with PC 100 sent once each; 4 without PC 100 sent once each after the quiet time; 2 without PC 100 not sent because
+  the rack already had that state; no preset split. The "STAGED - SEND PC 100" text can no longer show in practice.
+- Ideas from the owner for 1.2 (not started):
+  - Preset name from the MC6, optional: the MC6 sends the name as SysEx text; if present, the board shows it in place of
+    the "MIDI" toast, otherwise nothing changes. Needs a SysEx parser (the board drops SysEx today); check the MC6 Pro's
+    custom SysEx support and length limit in Morningstar's manual first. Owner wants the names on the MC6, not the board.
+  - Back burner: show the DD500's delay time. The board has its own MIDI cable from the MC6, so it cannot read the
+    DD500; it could only show what the MC6 sends (clock/tempo or CCs on the DD500's channel), not the pedal's real value.
+- Owner's view on releases: the notes are written for someone coming from the last stable build (1.0.2); fixes to
+  features that were new in the same release are folded in, test aids (Serial "k") are left out.
 - **LEDs stopped 2-3 s on EVERY web page GitHub check (fixed after dev.30, measured on the real board).**
   The LED task was held (`GhLedHold` in `ghFetch`) and the secure connection's handshake inside `http.GET()` blocks the
   loop 2.3-2.9 s with no `ghIdle` call. The Serial report hid it half the time: a pause is noted at the next redraw, and
@@ -18,7 +33,8 @@
   esptool 5.3.1: boot_app0 at 0xe000, app at 0x10000 (settings kept). First core compile ~20 min (antivirus).
 - Driving the menus from Serial in CUSTOM mode: `k 12`, 4 x `k 1` (SETTINGS), `k 2`, 8 x `k 1` (WIFI MODE), `k 2`.
   The path further down assumes 1 to 1 mode, where the menu skips the two greyed rows.
-- **Board runs 1.1.0-dev.29** (installed with the unit's own CHECK, 10:27). dev.28 = dev.27 + library pin
+- **Board runs test build 1.1.0-dev.31-tC** (flashed over USB = the MIDI auto-send commit; put an official dev build on it
+  with CHECK before item 3). Earlier today: dev.29 via CHECK, dev.30 and dev.31 via the web install. dev.28 = dev.27 + library pin
   (NeoPixel 1.16.0, GFX 1.7.0 in `build.yml`; same versions dev.27 was built with). dev.29 = quick boot fix below.
 - Checklist so far, on the real board with Serial logged:
   - 5 CHECK with nothing new: passed ("up to date", left button cancel clean).
@@ -189,7 +205,7 @@ Do not assume it is memory. The "page too big" theory is wrong (the page is ~23 
 - Test before anything goes to `main`; nothing is released as stable until they say so. Keep `dev` for tests.
 - Be direct, say what is verified and what is not, no guessing in the owner's hardware time. Ask for the Serial output.
 - The owner is frustrated by repeated flash-and-try rounds. Batch changes, prove them offline first, and give a short test list.
-- Deferred (do not build unless asked): auto-send to the rack after a quiet period, rack heartbeat/periodic resend,
+- Deferred (do not build unless asked): rack heartbeat/periodic resend,
   presets, PIN on the update page, screen dim.
 - Power: the board shows blue LEDs at full brightness and a white screen at power-on and sometimes boot-loops from cold; that is
   pre-firmware hardware (floating LED data lines, always-on backlight). A 1700 mA supply is in use; a larger one was discussed.

@@ -142,22 +142,38 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   { uint32_t pc0=ui.pressCount, ns=ui.nameSeq; Serial1.feedb({0xC0,0,0xC0,10,0xC0,100}); run(10); CHECK(Str[9]=='1');
     CHECK(ui.pressCount==pc0+1 && ui.nameSeq==ns+1 && ui.nameCh==100);                    // MIDI jumps the animation like a footswitch
     CHECK(ui.runOn==MASK(9) && !ui.staged);
-    // a burst without PC 100: the screen keeps the old state until MIDI_SETTLE_MS of quiet, then jumps once
-    Serial1.feedb({0xC0,40}); run(10); CHECK(Str[9]=='0' && ui.pressCount==pc0+1 && ui.runOn==MASK(9) && !ui.staged);
-    run(200); CHECK(ui.pressCount==pc0+2 && ui.nameSeq==ns+2 && ui.runOn==0 && ui.staged);
+    // a burst without PC 100: the screen keeps the old state until MIDI_SETTLE_MS of quiet, then jumps once,
+    // and the rack gets the final state once at that moment (no PC 100 needed)
+    size_t o0=Serial2.out.size();
+    Serial1.feedb({0xC0,40}); run(10); CHECK(Str[9]=='0' && ui.pressCount==pc0+1 && ui.runOn==MASK(9) && !ui.staged && Serial2.out.size()==o0);
+    run(200); CHECK(ui.pressCount==pc0+2 && ui.nameSeq==ns+2 && ui.runOn==0 && !ui.staged);
+    CHECK(Serial2.out.size()==o0+24 && last24(Serial2)=="000000000000000000000000");
+    o0=Serial2.out.size();
     Serial1.feedb({0xC0,10}); run(10); Serial1.feedb({0xC0,3}); run(10); Serial1.feedb({0xC0,0}); run(10); Serial1.feedb({0xC0,12}); run(10);
-    CHECK(ui.pressCount==pc0+2 && ui.runOn==0);                                            // in the middle: nothing shown yet
-    { uint32_t f0=g_rmtWrites[PIN_LED_RIGHT]; run(100); CHECK(g_rmtWrites[PIN_LED_RIGHT]==f0); }   // LEDs keep the old state too
+    CHECK(ui.pressCount==pc0+2 && ui.runOn==0 && Serial2.out.size()==o0);                  // in the middle: nothing shown or sent yet
+    { uint32_t f0=g_rmtWrites[PIN_LED_RIGHT]; run(100); CHECK(g_rmtWrites[PIN_LED_RIGHT]==f0 && Serial2.out.size()==o0); }   // LEDs keep the old state too
     run(100); CHECK(ui.pressCount==pc0+3 && ui.nameSeq==ns+3 && ui.runOn==MASK(11) && Str[9]=='0');   // only the final state, one jump
-    // a burst ending with PC 100: shown at once; the rack and the screen agree
+    CHECK(Serial2.out.size()==o0+24 && last24(Serial2)=="000000000001000000000000" && !ui.staged); // ...and one send to the rack
+    // gaps inside a preset like the owner's MC6 (up to ~70 ms) do not split it
+    o0=Serial2.out.size();
+    Serial1.feedb({0xC0,0}); run(70); Serial1.feedb({0xC0,4}); run(70); Serial1.feedb({0xC0,24}); run(70);
+    CHECK(Serial2.out.size()==o0);
+    run(150); CHECK(Serial2.out.size()==o0+24 && last24(Serial2)=="000100000000000000000001");
+    run(500); CHECK(Serial2.out.size()==o0+24);                                              // and nothing more later
+    Serial1.feedb({0xC0,0,0xC0,12,0xC0,100}); run(10);                                      // back to channel 12 for the checks below
+    // a burst ending with PC 100: shown and sent at once, and only once
+    o0=Serial2.out.size();
     Serial1.feedb({0xC0,0}); run(10); Serial1.feedb({0xC0,2}); run(10); Serial1.feedb({0xC0,5}); run(10);
-    CHECK(ui.runOn==MASK(11) && ui.pressCount==pc0+3);
-    Serial1.feedb({0xC0,100}); run(4); CHECK(ui.runOn==(MASK(1)|MASK(4)) && !ui.staged && ui.pressCount==pc0+4 && last24(Serial2)=="010010000000000000000000");
+    CHECK(ui.runOn==MASK(11) && ui.pressCount==pc0+5 && Serial2.out.size()==o0);
+    Serial1.feedb({0xC0,100}); run(4); CHECK(ui.runOn==(MASK(1)|MASK(4)) && !ui.staged && ui.pressCount==pc0+6 && last24(Serial2)=="010010000000000000000000");
+    run(300); CHECK(Serial2.out.size()==o0+24);                                              // PC 100 sent it; no second send
     // a footswitch press ends an open burst straight away and its own toast wins
     Serial1.feedb({0xC0,0}); run(10); CHECK(ui.runOn==(MASK(1)|MASK(4)));
     CHECK(chOf(7)==7);                                                                      // footswitch 8 = channel 8 here
-    pressed|=1u<<7; run(100); CHECK(ui.runOn==MASK(7) && ui.nameCh==7 && ui.nameOn && ui.pressCount==pc0+6); pressed&=~(1u<<7); run(100);
-    run(300); CHECK(ui.pressCount==pc0+6);                                                  // and nothing jumps again later
+    { size_t o1=Serial2.out.size();
+    pressed|=1u<<7; run(100); CHECK(ui.runOn==MASK(7) && ui.nameCh==7 && ui.nameOn && ui.pressCount==pc0+8); pressed&=~(1u<<7); run(100);
+    run(300); CHECK(ui.pressCount==pc0+8);                                                  // and nothing jumps again later
+    CHECK(Serial2.out.size()==o1+24); }                                                     // the press sent it; the burst is not sent again
     Serial1.feedb({0xC0,0,0xC0,10,0xC0,100}); run(10); }
   CHECK(Str[9]=='1');
   both(); Serial1.feedb({0xC0,0,0xC0,100}); run(10); CHECK(Str[9]=='1'); CHECK(strstr(midiLog.line[0],"IGNORED")!=nullptr);
@@ -234,7 +250,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   left(); CHECK(ui.page==PAGE_CHAIN); tick(2); shot("p_chain_names.ppm"); right(); CHECK(ui.page==PAGE_PEDALS);
   right(); CHECK(ui.page==PAGE_MIDI); tick(2); shot("p_midi0.ppm");
   uint32_t cnt0=midiLog.count; Serial1.feedb({0xC0,5,0xC0,33,0xC0,100}); run(20); Serial1.feedb({0xC1,7}); run(20); Serial1.feedb({0xC0,100}); run(20); Serial1.feedb({0xC0,9}); run(200); tick(2); shot("p_midi1.ppm");
-  CHECK(ui.staged); CHECK(midiLog.count==cnt0+5);
+  CHECK(!ui.staged && last24(Serial2)==std::string(Str,NUM_CH)); CHECK(midiLog.count==cnt0+5);   // PC 9 without PC 100: sent after the quiet time
   right(); CHECK(ui.page==PAGE_SYS); tick(2); shot("p_sys.ppm");
   right(); CHECK(ui.page==PAGE_ANIM);
   // page is remembered: written to flash ~1.5 s after the last scroll
