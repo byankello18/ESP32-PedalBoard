@@ -1,6 +1,23 @@
 # Handoff notes (updated 2026-12-14; read "Where things stand" first)
 
 ## Checklist session, 2026-12-14 (owner's computer, real board on COM5; newest first)
+- **LEDs stopped 2-3 s on EVERY web page GitHub check (fixed after dev.30, measured on the real board).**
+  The LED task was held (`GhLedHold` in `ghFetch`) and the secure connection's handshake inside `http.GET()` blocks the
+  loop 2.3-2.9 s with no `ghIdle` call. The Serial report hid it half the time: a pause is noted at the next redraw, and
+  the line printed before that redraw, so lines alternated "2.7 s / 14 ms" (dev.27's "19 ms" was the same artefact).
+  Fix: the report counts a pause still going on (`updateTick`), and `ghFetch` no longer holds the LED task (the hold was
+  for RMT channel re-creation, gone since dev.26's `stripShow`). `ghInstall` keeps its hold (UI_FW, task not running).
+  Test builds flashed over USB, web checks driven from the PC (`GET http://pedalboard.local/api/fwcheck`):
+  report fix only: 4/4 checks paused 2.4-2.5 s; with the fix: 10/10 checks OK, longest LED pause 19 ms each,
+  largest block 43-47 KB, LED task stack 2 KB unused. Free memory at check start drifts ~0.3 KB per check
+  (91 -> 88 KB over 10; dev.30 showed the same); WiFi mode ends with a restart, so it does not accumulate.
+- First WiFi join after a USB flash failed twice with reason 2 then 202 (auth) until the 20 s fallback to the
+  hotspot; after a restart it joined at once. Not seen after OTA installs. Router or post-flash; firmware unchanged.
+- Local build on this computer: arduino-cli 1.6.0 + core 3.3.12 + the pinned libraries in the agent's scratch folder,
+  compiled through a `subst` drive (the toolchain's include paths exceed 260 chars otherwise); flashing with
+  esptool 5.3.1: boot_app0 at 0xe000, app at 0x10000 (settings kept). First core compile ~20 min (antivirus).
+- Driving the menus from Serial in CUSTOM mode: `k 12`, 4 x `k 1` (SETTINGS), `k 2`, 8 x `k 1` (WIFI MODE), `k 2`.
+  The path further down assumes 1 to 1 mode, where the menu skips the two greyed rows.
 - **Board runs 1.1.0-dev.29** (installed with the unit's own CHECK, 10:27). dev.28 = dev.27 + library pin
   (NeoPixel 1.16.0, GFX 1.7.0 in `build.yml`; same versions dev.27 was built with). dev.29 = quick boot fix below.
 - Checklist so far, on the real board with Serial logged:

@@ -5,7 +5,7 @@
 // The stream serves the release-info answer (apiBody, after an api.github.com GET) or the firmware file (dl, after a download GET).
 // apiDropAfter >= 0 cuts the release-info answer off after that many bytes; dropAt/dropAfter does the same for the download.
 struct GhMock { int tlsFail=0; int tlsFailN=0; int apiCode=200; std::string apiBody; int dlCode=200; std::string dl; long dlHeaderLen=-1; int apiCalls=0, dlCalls=0; bool dropAt=false; size_t dropAfter=0; std::string lastApiUrl; std::string lastDlUrl; size_t pos=0;
-  bool api=false; size_t apos=0; long apiDropAfter=-1; };
+  bool api=false; size_t apos=0; long apiDropAfter=-1; bool apiHold=false; };   // apiHold: was the LED task held when GitHub was asked
 extern GhMock gm;
 struct NetworkClient {
   size_t lim(){ if(gm.api) return gm.apiDropAfter>=0 ? std::min<size_t>((size_t)gm.apiDropAfter, gm.apiBody.size()) : gm.apiBody.size(); return gm.dropAt ? gm.dropAfter : gm.dl.size(); }

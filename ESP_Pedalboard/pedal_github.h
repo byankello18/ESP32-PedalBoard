@@ -57,7 +57,7 @@ static uint8_t ghKind(const char *cur, const char *nw) {
   return GK_SWITCH;
 }
 
-// ---- the LED task pauses while we talk to GitHub (see ledTask in the main sketch); ghIdle keeps the LEDs going instead.
+// ---- the LED task pauses during the install download (see ledTask in the main sketch); ghIdle keeps the LEDs going instead.
 extern volatile bool ledHold;
 struct GhLedHold { GhLedHold() { ledHold = true; } ~GhLedHold() { ledHold = false; } };
 
@@ -252,8 +252,10 @@ static bool ghFetchOnce(uint8_t ch, GhInfo &out, char *err, size_t en) {
   return true;
 }
 
+// No GhLedHold here: the only caller with the LED task running is the web page's check (WiFi mode), and there the task
+// keeps the LEDs breathing through the secure connection's handshake, which blocks the loop for 2-3 s (ghIdle can't run
+// inside it). The hold was for the LED library re-creating its RMT channel on every send; stripShow() keeps one per strip.
 static bool ghFetch(uint8_t ch, GhInfo &out, char *err, size_t en) {   // one retry if the answer came back without the file (cut off, or not up to date yet)
-  GhLedHold hold;
   if (ghFetchOnce(ch, out, err, en)) return true;
   if (strncmp(err, "NO FIRMWARE FILE", 16) != 0 && strncmp(err, "UNEXPECTED ANSWER", 17) != 0) return false;
   ghWait(2000);

@@ -28,6 +28,8 @@ ESP Pedalboard (Yankello Effects) - Changelog
 - WiFi mode: the LEDs keep breathing while the web page is being sent
   (sending it over WiFi can take several seconds, and the LEDs used to
   stop for that long).
+- WiFi mode: the LEDs also keep breathing while the web page checks GitHub
+  for updates (they used to stop for 2-3 seconds on every check).
 - The browser keeps the web page and only asks the unit whether it is
   still current, so opening it again sends a few bytes instead of 23 KB.
   A new firmware build always sends the new page.

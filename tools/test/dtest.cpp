@@ -457,6 +457,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
     { int e0=MDNS.ends;
     upServer.req("GET","/api/fwcheck"); CHECK(upServer.body.find("\"ok\":1")!=std::string::npos && upServer.body.find("\"nw\":\"1.1.1\"")!=std::string::npos && upServer.body.find("\"kind\":1")!=std::string::npos);
     CHECK(MDNS.ends==e0+1 && MDNS.on && !ledHold); }                // mDNS paused for the check and back on; LED task released
+    CHECK(!gm.apiHold);                                              // the LED task keeps running through the check (its handshake blocks the loop 2-3 s)
     upServer.args["c"]="1"; upServer.req("POST","/api/fwchan"); CHECK(fwChanSel==1 && Preferences().getUChar("fwchan",0)==1); upServer.req("GET","/api/state"); CHECK(upServer.body.find("\"chan\":1")!=std::string::npos);
     upServer.req("POST","/api/fwinstall"); CHECK(upServer.code==400);                      // channel changed: must check again first
     upServer.req("GET","/api/fwcheck"); CHECK(gm.lastApiUrl.find("tags/dev")!=std::string::npos);

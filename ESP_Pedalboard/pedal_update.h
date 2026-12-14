@@ -633,10 +633,15 @@ static void updateTick() {
   upServer.handleClient();
   uint32_t hcMs = millis() - hc0;
   if (hcMs > 300) {                                               // the web server held up the main loop (the LED task keeps the LEDs going)
+    // A pause is only noted at the next LED redraw; one still going on now (no redraw since) counts too, or it would be
+    // reported with the NEXT slow request instead (seen on the real board: 2.7 s and 14 ms alternating, every check paused).
+    uint32_t gap = ledMaxGap, last = ledLastMs, nowMs = millis();
+    if (last && nowMs - last > gap) gap = nowMs - last;
     Serial.printf("WebServer: a request took %u ms (%s %s: reply %u ms, receiving %u ms), LEDs longest pause %u ms, free memory %u KB, largest block %u KB\n",
                   (unsigned)hcMs, upServer.method() == HTTP_POST ? "POST" : "GET", upReqUri[0] ? upReqUri : "?",
-                  (unsigned)upReqMs, (unsigned)(hcMs - upReqMs), (unsigned)ledMaxGap, (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+                  (unsigned)upReqMs, (unsigned)(hcMs - upReqMs), (unsigned)gap, (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
     ledMaxGap = 0;
+    if (last) ledLastMs = nowMs;                                  // what was just reported is not counted again
   }
   uint32_t now = millis();
   if (upForgetAt && (int32_t)(now - upForgetAt) >= 0) { upForgetAt = 0; updateForget(); now = millis(); }

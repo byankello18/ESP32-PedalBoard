@@ -758,9 +758,10 @@ void pushFrame(const uint32_t *frame) {              // sends a frame to the LED
 // operation and CHECK FOR UPDATES run exactly as before, with the loop alone drawing the LEDs and the full memory
 // (the secure download on the update screens needs every KB; with the task running from power-up it failed).
 // The lock makes sure only one of them talks to the LED strips at a time.
-// While the unit talks to GitHub (check, download) the task pauses (ledHold): sending to the LEDs re-creates the RMT channel
-// for each strip, and doing that alongside the secure connection made GitHub's answer arrive empty (tested on the spare board,
-// 1 of 4 checks worked). Those paths keep the LEDs breathing themselves between reads (ghIdle), as before.
+// During the install download the task pauses (ledHold, see ghInstall). The web page's GitHub check no longer pauses it: the
+// pause was for the LED library re-creating its RMT channel on every send (with the secure connection open, 1 of 4 checks
+// worked on the spare); stripShow() now keeps one channel per strip, and without the task the LEDs stopped for the whole
+// 2-3 s handshake on every check (real board, dev.30).
 static SemaphoreHandle_t ledLock = nullptr;
 void renderLedsNow();
 void renderLeds() {
