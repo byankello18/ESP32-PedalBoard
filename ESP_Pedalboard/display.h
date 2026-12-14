@@ -561,7 +561,7 @@ void listMenu() {
 void listGroups() {
   static char t[7][28], v[7][24];
   for (int g = 0; g < NUM_GROUPS; g++) {
-    snprintf(t[g], 28, "GROUP %d", g + 1);
+    if (grpName[g][0]) strcpy(t[g], grpName[g]); else snprintf(t[g], 28, "GROUP %d", g + 1);   // its name from the web page, if it has one
     char tmp[64] = ""; int cnt = 0;
     for (int c = 0; c < NUM_CH; c++)
       if (cfg.groups[g] & (1UL << c)) { char one[6]; snprintf(one, 6, "%s%d", cnt ? " " : "", c + 1); strncat(tmp, one, sizeof(tmp) - strlen(tmp) - 1); cnt++; }
@@ -732,7 +732,8 @@ void drawResetScreen() {
 // ---- exclusion group editor: the 24 channels as a number + pedal name grid; members of the group are highlighted
 static void drawNameGrid(uint32_t mask, int y0, int RH);
 void drawGroupEdit() {
-  char title[16]; snprintf(title, 16, "GROUP %d", ui.group + 1);
+  char title[16];
+  if (grpName[ui.group][0]) strcpy(title, grpName[ui.group]); else snprintf(title, 16, "GROUP %d", ui.group + 1);
   drawHeader(title, "Press footswitches");
   drawNameGrid(ui.mask, BODY_Y, 27);
   drawFooter();

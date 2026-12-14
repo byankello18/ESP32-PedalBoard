@@ -855,8 +855,12 @@ void renderLedsNow() {
   uint32_t selCol = mkCol(COL_SELECT, onLv);
   uint8_t mode = ui.mode;
   bool hold = (mode == UI_RUN) && tunerOn();          // tuner on: the pedals that are on are "on hold" and pulse (any page)
+  static bool wasHold = false;
+  static uint32_t holdT0 = 0;
+  if (hold && !wasHold) holdT0 = millis();             // the pulse starts at full brightness when the tuner goes on (no jump)
+  wasHold = hold;
   uint8_t holdLv = onLv;
-  if (hold) holdLv = (uint8_t)(onLv * (0.12f + 0.88f * (0.5f + 0.5f * sinf(millis() * (2.0f * 3.14159f / 1600.0f)))));
+  if (hold) holdLv = onLv - (uint8_t)(onLv * 0.88f * (0.5f - 0.5f * cosf((millis() - holdT0) * (2.0f * 3.14159f / 1600.0f))));   // exactly onLv at the start
   for (uint8_t i = 0; i < NUM_SW; i++) {
     uint8_t ch = chOf(i);
     bool isHeld = (held >> i) & 1;

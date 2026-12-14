@@ -119,6 +119,7 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
   tap(3); tap(4); tap(8); tick(); shot("s_groupedit.ppm");
   CHECK(ui.mask==((1u<<2)|(1u<<3)|(1u<<7)));
   right(); CHECK(ui.mode==UI_GROUPS && cfg.groups[0]==((1u<<2)|(1u<<3)|(1u<<7)));
+  strcpy(grpName[0],"DRIVES"); uiBump(); tick(); shot("s_groups_named.ppm"); grpName[0][0]=0; uiBump(); tick();   // a named group shows its name
   for(int i=0;i<6;i++) left(); CHECK(ui.cursor==6); right(); CHECK(ui.mode==UI_MENU);
   for(int i=0;i<2;i++) left(); right(); CHECK(ui.mode==UI_RUN);
   // run: exclusion + idle glow LED values
@@ -268,9 +269,12 @@ int main(){ setvbuf(stdout,0,_IONBF,0);
       for(int cnt: {1,4,5,8,12}){ memset(chName,0,sizeof(chName)); for(int c=0;c<cnt;c++) strcpy(chName[c],keep[c]); ui.runOn=0x5; uiBump(); tick(2); char fn[32]; snprintf(fn,32,"p_chainS%d.ppm",cnt); shot(fn); }
       memcpy(chName,keep,sizeof(keep)); }
     // LEDs: with the tuner on, a pedal that is on pulses; the tuner's own LED stays steady; tuner off = steady again
-    memcpy(cfg.groups,sg,sizeof(sg)); tunerCh=17; allOff(); Str[0]='1'; Str[16]='1'; run(20); CHECK(tunerOn());
+    memcpy(cfg.groups,sg,sizeof(sg)); tunerCh=17; allOff(); Str[0]='1'; run(20);
     int w0=-1,w16=-1; for(int i=0;i<NUM_SW;i++){ if(chOf(i)==0) w0=i; if(chOf(i)==16) w16=i; }
     CHECK(w0>=0 && w16>=0);
+    uint32_t full0 = w0>=0 ? lastFrame[w0] : 0;
+    T+=537; Str[16]='1'; run(1); CHECK(tunerOn()); CHECK(w0<0 || lastFrame[w0]==full0);      // the pulse starts at full brightness: no jump
+    run(20);
     if(w0>=0 && w16>=0){ uint32_t a0=lastFrame[w0],mn=a0,mx=a0,t16=lastFrame[w16]; bool steady=true;
       for(int k=0;k<8;k++){ run(200); uint32_t v=lastFrame[w0]; if(v<mn)mn=v; if(v>mx)mx=v; if(lastFrame[w16]!=t16) steady=false; }
       CHECK(mn!=mx && steady);

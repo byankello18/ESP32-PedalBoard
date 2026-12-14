@@ -21,7 +21,7 @@ New features
   dimmed and the cable runs over them.
 - Exclusion groups can be named on the web page. On the CHAIN page a group
   is one tile: its name while all of its pedals are off, or the name of the
-  pedal that is on.
+  pedal that is on. The unit's Exclusion groups menu shows the names too.
 - Tuner channel (web page, Settings): the tuner is left out of the CHAIN
   page. While it is on, the CHAIN page shows the chain on hold with a
   TUNER - MUTED band, and on every page the LEDs of the pedals that are on
